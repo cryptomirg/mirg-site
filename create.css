@@ -1775,3 +1775,52 @@ select:not([multiple]) {
   min-height: 65px;
   margin-bottom: 16px;
 }
+
+/* The "?" in the bottom right of every screen (create.js helpPanel). Hidden on narrow screens, where
+   the chat's Send button is in that corner; Settings has the same form there. */
+.help-fab {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 900;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+  font: 600 14px/1 inherit;
+  cursor: pointer;
+  opacity: 0.8;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+.help-fab:hover,
+.help-fab.open {
+  opacity: 1;
+  color: var(--text);
+}
+.help-panel {
+  position: fixed;
+  right: 14px;
+  bottom: 54px;
+  z-index: 901;
+  width: min(360px, calc(100vw - 28px));
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.help-panel h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.help-panel #help-status.error {
+  color: var(--danger, #f87171);
+}
+@media (max-width: 800px) {
+  .help-fab,
+  .help-panel {
+    display: none;
+  }
+}

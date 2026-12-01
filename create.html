@@ -13,7 +13,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <link rel="canonical" href="https://mirg.ai/create" />
     <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="create.css?v=29" />
+    <link rel="stylesheet" href="create.css?v=30" />
   </head>
   <body>
     <!-- Start: describe a game, or open one made before. -->
@@ -275,8 +275,27 @@
       <div id="comments-body"></div>
     </dialog>
 
+    <!-- "?" in the bottom right: report a bug or ask a question from any screen (create.js helpPanel). -->
+    <button type="button" class="help-fab" id="help-fab" aria-label="Report a bug or ask a question" title="Report a bug or ask a question" aria-expanded="false">?</button>
+    <div class="help-panel support" id="help-panel" role="dialog" aria-label="Report a bug or ask a question" hidden>
+      <h3>Report a bug or ask a question</h3>
+      <form id="help-form">
+        <div class="support-kind" role="radiogroup" aria-label="Kind of message">
+          <label><input type="radio" name="help-kind" value="bug" checked /> Bug</label>
+          <label><input type="radio" name="help-kind" value="question" /> Question</label>
+        </div>
+        <textarea id="help-text" rows="5" maxlength="5000" aria-label="Your message" placeholder="What happened, and what did you expect?"></textarea>
+        <p class="fine" id="help-replyto"></p>
+        <div class="support-actions">
+          <button class="btn small" type="button" id="help-cancel">Cancel</button>
+          <button class="btn small primary" type="submit" id="help-send">Send</button>
+        </div>
+      </form>
+      <p class="fine" id="help-status" role="status"></p>
+    </div>
+
     <script src="site.js?v=31"></script>
     <script src="apphost.js?v=3"></script>
-    <script type="module" src="create.js?v=40"></script>
+    <script type="module" src="create.js?v=41"></script>
   </body>
 </html>

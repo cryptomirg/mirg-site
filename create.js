@@ -3937,16 +3937,68 @@ $('support-form').onsubmit = async (e) => {
   $('support-send').disabled = true
   $('support-send').textContent = 'Sending…'
   try {
-    const { email } = await call('POST', '/support', { kind, text })
+    const { email } = await call('POST', '/support', { kind, text, context: supportContext() })
     $('support-text').value = ''
     $('support-form').hidden = true
     $('support-open').hidden = false
-    supportStatus('Sent. We will reply to ' + email + '.')
+    supportStatus('Sent. We emailed you a copy and will reply to ' + email + '.')
   } catch (err) {
     supportStatus(err.message, true)
   } finally {
     $('support-send').disabled = false
     $('support-send').textContent = 'Send'
+  }
+}
+
+/** Where a message was sent from, so support need not ask: the open game and this page's version. Not typed by the user. */
+function supportContext() {
+  const version = new URL(import.meta.url).searchParams.get('v') || '?'
+  return [project ? 'Game: ' + project.name : 'No game open', 'Web builder v' + version + ' (' + (client() || 'web') + ')'].join(' · ')
+}
+
+/** The "?" in the bottom right of every screen: report a bug or ask a question without opening Settings. */
+const helpStatus = (text, error) => {
+  $('help-status').textContent = text
+  $('help-status').className = error ? 'fine error' : 'fine'
+}
+function setHelpOpen(open) {
+  $('help-panel').hidden = !open
+  $('help-fab').classList.toggle('open', open)
+  $('help-fab').setAttribute('aria-expanded', String(open))
+  if (!open) return
+  const s = session()
+  $('help-form').hidden = !s
+  helpStatus(s ? '' : 'Sign in to send a message from here, or email support@mirg.ai.')
+  if (s) {
+    $('help-replyto').textContent = 'We reply to ' + s.email + '.'
+    $('help-text').focus()
+  }
+}
+$('help-fab').onclick = () => setHelpOpen($('help-panel').hidden)
+$('help-cancel').onclick = () => setHelpOpen(false)
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('help-panel').hidden) setHelpOpen(false)
+})
+$('help-form').addEventListener('change', (e) => {
+  if (e.target.name === 'help-kind') $('help-text').placeholder = e.target.value === 'bug' ? 'What happened, and what did you expect?' : 'What would you like to know?'
+})
+$('help-form').onsubmit = async (e) => {
+  e.preventDefault()
+  const text = $('help-text').value.trim()
+  if (!text) return helpStatus('Write your message first.', true)
+  const kind = ($('help-form').querySelector('input[name="help-kind"]:checked') || {}).value || 'bug'
+  $('help-send').disabled = true
+  $('help-send').textContent = 'Sending…'
+  try {
+    const { email } = await call('POST', '/support', { kind, text, context: supportContext() })
+    $('help-text').value = ''
+    $('help-form').hidden = true
+    helpStatus('Got it, thanks. We emailed you a copy and will reply to ' + email + '.')
+  } catch (err) {
+    helpStatus(err.message, true)
+  } finally {
+    $('help-send').disabled = false
+    $('help-send').textContent = 'Send'
   }
 }
 

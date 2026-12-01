@@ -1824,3 +1824,21 @@ select:not([multiple]) {
     display: none;
   }
 }
+
+/* A picture the agent made, under its line in the chat. */
+.fold.tool .made-picture {
+  display: block;
+  max-width: 160px;
+  max-height: 160px;
+  margin: 6px 0 2px 22px;
+  border-radius: 8px;
+  background: repeating-conic-gradient(#2a2a2e 0% 25%, #1f1f23 0% 50%) 0 0 / 16px 16px;
+}
+
+/* The agent asking before it spends a lot of tokens (a 3D model). */
+.msg.confirm-box .confirm-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}

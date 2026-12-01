@@ -698,6 +698,225 @@ function titleOf(files) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Pictures and 3D models the agent made, kept beside the text files in project.assets:
+// path -> { type, data (base64), width, height }. They cost the user's tokens, so Restore keeps them.
+
+const IMAGE_MODEL = 'gpt-image-2.5-flare'
+const MAX_ASSETS = 40
+const MAX_ASSET_TOTAL = 60 * 1024 * 1024
+const PICTURES_PER_MESSAGE = 4
+const MODELS_PER_MESSAGE = 2
+let picturesThisMessage = 0
+let modelsThisMessage = 0
+
+function assets(p) {
+  p = p || project
+  if (!p) return {}
+  if (!p.assets) p.assets = {}
+  return p.assets
+}
+const assetSize = (a) => Math.floor((a.data.length * 3) / 4)
+
+function bytesOf(base64) {
+  const bin = atob(base64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+function base64Of(bytes) {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+/** Every picture and model as bytes, by path: for sharing and the download. */
+function assetFiles(p) {
+  const out = {}
+  for (const [path, a] of Object.entries(assets(p))) out[path] = bytesOf(a.data)
+  return out
+}
+
+function putAsset(path, type, data, extra) {
+  const all = assets()
+  if (project.files[path] !== undefined) throw new Error(path + ' is a text file. Save the picture under another name.')
+  if (!all[path] && Object.keys(all).length >= MAX_ASSETS) throw new Error('The project has ' + MAX_ASSETS + ' pictures and models, the most it can hold. Reuse them, or delete ones it does not use.')
+  const others = Object.entries(all).reduce((n, [p, a]) => (p === path ? n : n + assetSize(a)), 0)
+  if (others + (data.length * 3) / 4 > MAX_ASSET_TOTAL) throw new Error('The pictures and models would take more than ' + MAX_ASSET_TOTAL / 1024 / 1024 + ' MB. Delete ones the project does not use.')
+  all[path] = Object.assign({ type, data }, extra || {})
+  fileChanged(path)
+}
+
+const kb = (bytes) => (bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB')
+
+/** A picture made smaller for the game: scaled down to `maxSize` and saved as WebP where the browser can. */
+async function shrinkPicture(png64, maxSize) {
+  const img = new Image()
+  img.src = 'data:image/png;base64,' + png64
+  await img.decode()
+  const scale = Math.min(1, maxSize / Math.max(img.naturalWidth, img.naturalHeight))
+  const width = Math.max(1, Math.round(img.naturalWidth * scale))
+  const height = Math.max(1, Math.round(img.naturalHeight * scale))
+  const c = document.createElement('canvas')
+  c.width = width
+  c.height = height
+  c.getContext('2d').drawImage(img, 0, 0, width, height)
+  const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/webp', 0.86))
+  if (blob && blob.type === 'image/webp') return { type: 'image/webp', ext: 'webp', data: base64Of(new Uint8Array(await blob.arrayBuffer())), width, height }
+  return { type: 'image/png', ext: 'png', data: scale < 1 ? c.toDataURL('image/png').split(',')[1] : png64, width, height }
+}
+
+/** A picture as a PNG data URL, which the 3D service reads (it may not take WebP). */
+async function pngDataUrl(a) {
+  if (a.type === 'image/png') return 'data:image/png;base64,' + a.data
+  const img = new Image()
+  img.src = 'data:' + a.type + ';base64,' + a.data
+  await img.decode()
+  const c = document.createElement('canvas')
+  c.width = img.naturalWidth
+  c.height = img.naturalHeight
+  c.getContext('2d').drawImage(img, 0, 0)
+  return c.toDataURL('image/png')
+}
+
+/** The account API, for a reply that is a file rather than JSON. */
+async function callFile(path, body) {
+  const t = await token()
+  if (!t) throw new Error('Sign in first.')
+  const response = await fetch(API + path, {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + t, 'x-mirg-device': device(), 'x-mirg-client': client(), 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error((data.error && data.error.message) || 'Mirg server error ' + response.status + '.')
+  }
+  return new Uint8Array(await response.arrayBuffer())
+}
+
+/** Wait for a 3D job. If the user stops, it is followed to the end anyway, so the server can bill or refund it. */
+async function waitModel(task, label, progress) {
+  const signal = running && running.signal
+  const deadline = Date.now() + 20 * 60_000
+  for (;;) {
+    if (Date.now() > deadline) throw new Error('The 3D job did not finish within 20 minutes.')
+    if (signal && signal.aborted) {
+      ;(async () => {
+        for (let i = 0; i < 300; i++) {
+          const job = await call('POST', '/model/status', { task }).catch(() => null)
+          if (job && ['SUCCEEDED', 'FAILED', 'CANCELED'].includes(job.status)) return
+          await sleep(4000)
+        }
+      })()
+      throw Object.assign(new Error('Stopped.'), { name: 'AbortError' })
+    }
+    const job = await call('POST', '/model/status', { task })
+    if (job.status === 'SUCCEEDED') return job
+    if (job.status === 'FAILED' || job.status === 'CANCELED') throw new Error('The 3D job failed: ' + (job.error || job.status) + '. No tokens were used.')
+    if (progress) progress(label + ' · ' + (job.progress || 0) + '%')
+    await sleep(4000)
+  }
+}
+
+/** A yes or no from the user in the chat, before the agent spends a lot of their tokens. */
+const confirms = new Map()
+function askConfirm(text) {
+  const item = addItem({ kind: 'confirm', text })
+  return new Promise((resolve) => {
+    const done = (yes) => {
+      if (item.answer !== undefined) return
+      item.answer = yes
+      confirms.delete(item)
+      refresh(item)
+      save()
+      resolve(yes)
+    }
+    confirms.set(item, done)
+    refresh(item)
+    if (running && running.signal) running.signal.addEventListener('abort', () => done(false), { once: true })
+  })
+}
+
+/**
+ * Runs inside the game's page, before its own code: pictures and models are served from the page
+ * itself, so plain relative paths ("assets/hero.webp") work in fetch, XHR, <img>, Image and loaders,
+ * as they do once the game is shared. Must not use anything from outside (it is sent as text).
+ */
+function assetBoot() {
+  var A = window.__mirgAssets || {}
+  var made = {}
+  var dir = ''
+  try {
+    dir = new URL('.', document.baseURI).href
+  } catch (e) {}
+  function url(p) {
+    if (made[p]) return made[p]
+    var a = A[p]
+    var bin = atob(a.d)
+    var u = new Uint8Array(bin.length)
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i)
+    return (made[p] = URL.createObjectURL(new Blob([u], { type: a.t })))
+  }
+  function local(s) {
+    if (typeof s !== 'string' || !s) return null
+    var p
+    if (/^[a-z][a-z0-9+.-]*:/i.test(s) || s.indexOf('//') === 0) {
+      if (!dir || s.indexOf(dir) !== 0) return null
+      p = s.slice(dir.length)
+    } else p = s.replace(/^\.?\//, '')
+    p = p.split(/[?#]/)[0]
+    try {
+      p = decodeURIComponent(p)
+    } catch (e) {}
+    return Object.prototype.hasOwnProperty.call(A, p) ? url(p) : null
+  }
+  // three.js's loaders make a Request first, which cannot take a relative path in this page.
+  var R = window.Request
+  if (R) {
+    var Req = function Request(input, init) {
+      return new R((typeof input === 'string' && local(input)) || input, init)
+    }
+    Req.prototype = R.prototype
+    window.Request = Req
+  }
+  var f = window.fetch
+  window.fetch = function (u, o) {
+    var b = local(typeof u === 'string' ? u : u && u.url)
+    return b ? f.call(this, b, o) : f.apply(this, arguments)
+  }
+  var open = XMLHttpRequest.prototype.open
+  XMLHttpRequest.prototype.open = function (m, u) {
+    var b = local(String(u))
+    if (!b) return open.apply(this, arguments)
+    var args = Array.prototype.slice.call(arguments)
+    args[1] = b
+    return open.apply(this, args)
+  }
+  ;['HTMLImageElement', 'HTMLMediaElement', 'HTMLSourceElement'].forEach(function (n) {
+    var C = window[n]
+    var d = C && Object.getOwnPropertyDescriptor(C.prototype, 'src')
+    if (!d || !d.set) return
+    Object.defineProperty(C.prototype, 'src', {
+      get: d.get,
+      set: function (v) {
+        d.set.call(this, local(String(v)) || v)
+      },
+      configurable: true,
+      enumerable: d.enumerable
+    })
+  })
+  var setAttr = Element.prototype.setAttribute
+  Element.prototype.setAttribute = function (n, v) {
+    if (/^(src|href)$/i.test(n)) {
+      var b = local(String(v))
+      if (b) v = b
+    }
+    return setAttr.call(this, n, v)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Running the game: one HTML document built from the files, in a sandboxed frame.
 
 // The game's sound, off or on; remembered on this browser.
@@ -803,8 +1022,17 @@ function resolvePath(fromFile, spec) {
 const isLocal = (url) => url && !/^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(url)
 
 /** Build one HTML document that runs the project with no server: modules become data: URLs. */
-function bundle(files) {
+function bundle(files, made) {
+  made = made || {}
   const memo = new Map()
+  const asData = (p) => 'data:' + made[p].type + ';base64,' + made[p].data
+  // Pictures named in CSS (backgrounds) are put in place; code reaches them through assetBoot.
+  const cssUrls = (css, from) =>
+    css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (all, q, u) => {
+      if (!isLocal(u)) return all
+      const p = resolvePath(from, u)
+      return made[p] ? 'url("' + asData(p) + '")' : all
+    })
   const moduleUrl = (path, stack) => {
     if (memo.has(path)) return memo.get(path)
     if (stack.includes(path)) throw new Error('Modules import each other in a circle: ' + [...stack, path].join(' → '))
@@ -845,18 +1073,25 @@ function bundle(files) {
     const href = l.getAttribute('href')
     if (!isLocal(href)) continue
     const style = doc.createElement('style')
-    style.textContent = files[resolvePath('index.html', href)] || ''
+    const cssPath = resolvePath('index.html', href)
+    style.textContent = cssUrls(files[cssPath] || '', cssPath)
     l.replaceWith(style)
   }
+  for (const st of [...doc.querySelectorAll('style')]) st.textContent = cssUrls(st.textContent, 'index.html')
+  for (const el of [...doc.querySelectorAll('[style]')]) el.setAttribute('style', cssUrls(el.getAttribute('style'), 'index.html'))
   // Small text files (levels, SVG art) can be fetched or shown by relative path.
   const data = {}
   for (const [p, text] of Object.entries(files)) if (/\.(json|txt|csv|svg|glsl|frag|vert)$/i.test(p)) data[p] = text
   for (const img of [...doc.querySelectorAll('img[src]')]) {
     const p = resolvePath('index.html', img.getAttribute('src'))
     if (isLocal(img.getAttribute('src')) && /\.svg$/i.test(p) && files[p] !== undefined) img.setAttribute('src', 'data:image/svg+xml;base64,' + b64(files[p]))
+    else if (isLocal(img.getAttribute('src')) && made[p]) img.setAttribute('src', asData(p))
   }
+  const served = {}
+  for (const [p, a] of Object.entries(made)) served[p] = { t: a.type, d: a.data }
   const boot = doc.createElement('script')
-  boot.textContent = 'window.__mirgFiles=' + JSON.stringify(data).replace(/</g, '\\u003c') + ';window.__mirgMuted=' + (gameMuted ? 'true' : 'false') + ';\n' + BOOT
+  boot.textContent =
+    'window.__mirgFiles=' + JSON.stringify(data).replace(/</g, '\\u003c') + ';window.__mirgAssets=' + JSON.stringify(served) + ';window.__mirgMuted=' + (gameMuted ? 'true' : 'false') + ';\n' + BOOT + '\n;(' + assetBoot.toString() + ')();'
   doc.head.insertBefore(boot, doc.head.firstChild)
   return '<!doctype html>\n' + doc.documentElement.outerHTML
 }
@@ -917,7 +1152,7 @@ function runGame() {
   }
   let html
   try {
-    html = bundle(project.files)
+    html = bundle(project.files, assets())
   } catch (e) {
     // Nothing of the game can run, so there is nothing to wait for.
     logs.push({ level: 'error', text: e.message })
@@ -1076,6 +1311,45 @@ const TOOLS = [
   },
   { name: 'delete_file', description: 'Delete a file from the project.', input_schema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
   {
+    name: 'make_picture',
+    description:
+      'Create a picture with an AI image model and save it in the project: sprites, characters, items, tiles, textures, backgrounds, icons, a title screen. ' +
+      'Each picture uses about 3K of the user\'s tokens and one message can make at most 4, so make what the game needs, not variations. ' +
+      'Write a specific prompt: subject, art style (pixel art, flat vector, hand-painted…), view (side view, top-down, isometric), palette, and "single centred subject" for sprites. ' +
+      'Repeat the same style words for every picture in one game so they match. You cannot see the result: place it where it belongs and let the user judge it. ' +
+      'It is saved as .webp (or .png); use the path this returns, as a plain relative path such as "assets/hero.webp".',
+    input_schema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'What to draw, including the style.' },
+        path: { type: 'string', description: 'Where to save it, without an extension, e.g. "assets/hero".' },
+        shape: { type: 'string', enum: ['square', 'landscape', 'portrait'], description: 'Default square.' },
+        transparent_background: { type: 'boolean', description: 'A cut-out subject with no background, for anything drawn over the scene. Default false.' },
+        max_size: { type: 'number', description: 'Longest side in pixels: about what it is shown at, e.g. 256 for a small sprite, 1024 for a background. Default 1024.' }
+      },
+      required: ['prompt', 'path']
+    }
+  },
+  {
+    name: 'make_3d_model',
+    description:
+      'Pro and Max only: turn a picture made with make_picture into a real, textured 3D model (.glb) for a Three.js game. Use it for what matters most to how the game looks: characters, creatures, vehicles, key props. ' +
+      'First make the picture: one whole object on a plain background, and for a character the whole body facing forward in a neutral pose with arms slightly out. ' +
+      'The user is shown the cost in tokens and asked first (about 75K tokens for a model); it is charged only if it works, takes a few minutes and cannot be cancelled once started. ' +
+      'A character also gets a skeleton and walking and running animations (humanoids only; use "prop" for animals and everything else). ' +
+      'Load the files with GLTFLoader by their relative path, scale them to fit, and reuse one model rather than making near-duplicates.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        image: { type: 'string', description: 'The picture to build from, a path in the project such as "assets/knight.webp".' },
+        path: { type: 'string', description: 'Where to save the model, without an extension, e.g. "models/knight".' },
+        kind: { type: 'string', enum: ['prop', 'character'], description: 'character: a humanoid, which also gets a skeleton and walk and run animations. prop: everything else.' },
+        height_meters: { type: 'number', description: 'For a character: how tall it is. Default 1.8.' }
+      },
+      required: ['image', 'path', 'kind']
+    }
+  },
+  {
     name: 'run_game',
     description: 'Restart the game in the Game tab from the current files and report what it printed: errors, warnings and logs from loading and its first two seconds.',
     input_schema: { type: 'object', properties: {} }
@@ -1100,16 +1374,27 @@ const diffLines = (from, to) =>
     .join('\n')
 
 /** Runs one tool. Returns what the model reads (text) and what the chat shows (title, detail). */
-async function runTool(name, input) {
+async function runTool(name, input, progress) {
   const files = project.files
+  const made = assets()
+  const isAsset = (path) => made[path] !== undefined
+  const notText = (path) => new Error(path + ' is a ' + (/^image\//.test(made[path].type) ? 'picture' : '3D model') + ', not a text file. Use it by its path, or make a new one.')
   switch (name) {
     case 'list_files': {
       const list = Object.keys(files).sort()
-      const text = list.length ? list.map((p) => p + ' (' + utf8(files[p]).length + ' bytes)').join('\n') : 'The project is empty.'
+      const pics = Object.keys(made).sort()
+      const text =
+        list.length || pics.length
+          ? list
+              .map((p) => p + ' (' + utf8(files[p]).length + ' bytes)')
+              .concat(pics.map((p) => p + ' (' + (made[p].width ? 'picture, ' + made[p].width + 'x' + made[p].height + ', ' : '3D model, ') + kb(assetSize(made[p])) + ')'))
+              .join('\n')
+          : 'The project is empty.'
       return { text, title: 'Listed the files', detail: text }
     }
     case 'read_file': {
       const path = checkPath(input.path)
+      if (isAsset(path)) throw notText(path)
       if (files[path] === undefined) throw new Error('There is no file ' + path + '.')
       const t = files[path]
       return { text: t.length > 60000 ? t.slice(0, 60000) + '\n…(file continues; it is ' + t.length + ' characters long)' : t, title: 'Read ' + path }
@@ -1117,6 +1402,7 @@ async function runTool(name, input) {
     case 'write_file': {
       const path = checkPath(input.path)
       const content = String(input.content == null ? '' : input.content)
+      if (isAsset(path)) throw notText(path)
       if (utf8(content).length > MAX_FILE_BYTES) throw new Error('That file is too big for Mirg on the web. Split it into smaller modules.')
       if (files[path] === undefined && Object.keys(files).length >= MAX_FILES) throw new Error('The project has too many files. Combine some.')
       const existed = files[path] !== undefined
@@ -1128,6 +1414,7 @@ async function runTool(name, input) {
     case 'append_file': {
       const path = checkPath(input.path)
       const content = String(input.content == null ? '' : input.content)
+      if (isAsset(path)) throw notText(path)
       const next = (files[path] || '') + content
       if (utf8(next).length > MAX_FILE_BYTES) throw new Error('That file is too big for Mirg on the web. Split it into smaller modules.')
       if (files[path] === undefined && Object.keys(files).length >= MAX_FILES) throw new Error('The project has too many files. Combine some.')
@@ -1139,6 +1426,7 @@ async function runTool(name, input) {
     }
     case 'edit_file': {
       const path = checkPath(input.path)
+      if (isAsset(path)) throw notText(path)
       const t = files[path]
       if (t === undefined) throw new Error('There is no file ' + path + '.')
       const from = String(input.old_string || '')
@@ -1153,6 +1441,11 @@ async function runTool(name, input) {
     }
     case 'delete_file': {
       const path = checkPath(input.path)
+      if (isAsset(path)) {
+        delete made[path]
+        fileChanged(path)
+        return { text: 'Deleted ' + path + '.', title: 'Deleted ' + path, changed: true }
+      }
       if (files[path] === undefined) throw new Error('There is no file ' + path + '.')
       delete files[path]
       fileChanged(path)
@@ -1171,6 +1464,69 @@ async function runTool(name, input) {
       const text = logText(logs, 120)
       return { text, title: 'Read the console', detail: text }
     }
+    case 'make_picture': {
+      if (picturesThisMessage >= PICTURES_PER_MESSAGE) throw new Error('This message already made ' + PICTURES_PER_MESSAGE + ' pictures, the most one message can make. Use what you have, and tell the user they can ask for more in their next message.')
+      const prompt = String(input.prompt || '').trim()
+      if (prompt.length < 3) throw new Error('Describe the picture in the prompt.')
+      const base = checkPath(String(input.path || '').replace(/\.[a-z0-9]+$/i, ''))
+      const shape = ['landscape', 'portrait'].includes(input.shape) ? input.shape : 'square'
+      const size = { square: '1024x1024', landscape: '1536x1024', portrait: '1024x1536' }[shape]
+      const maxSize = Math.min(1536, Math.max(64, Math.round(Number(input.max_size) || 1024)))
+      picturesThisMessage++
+      if (progress) progress('Making a picture: ' + base)
+      const response = await postModel(
+        'openai/v1/images/generations',
+        { model: IMAGE_MODEL, prompt, size, background: input.transparent_background ? 'transparent' : 'auto', output_format: 'png', n: 1 },
+        running && running.signal
+      )
+      const reply = await response.json()
+      const png = reply && reply.data && reply.data[0] && reply.data[0].b64_json
+      if (!png) throw new Error('No picture came back. Try again with a different description.')
+      const pic = await shrinkPicture(png, maxSize)
+      const path = base + '.' + pic.ext
+      for (const other of ['png', 'webp']) if (other !== pic.ext) delete assets()[base + '.' + other]
+      putAsset(path, pic.type, pic.data, { width: pic.width, height: pic.height })
+      const text = 'Saved ' + path + ' (' + pic.width + 'x' + pic.height + ', ' + kb(assetSize(assets()[path])) + ')' + (input.transparent_background ? ' with a transparent background' : '') + '. Use it by that path.'
+      return { text, title: 'Made a picture: ' + path, detail: prompt, asset: path, changed: true }
+    }
+    case 'make_3d_model': {
+      if (!me || me.plan === 'free')
+        throw new Error('3D models are part of Pro and Max, and this person is on the free plan. Build it from simple 3D shapes in code instead, and mention in one sentence that 3D models come with Pro.')
+      if (modelsThisMessage >= MODELS_PER_MESSAGE) throw new Error('This message already made ' + MODELS_PER_MESSAGE + ' 3D models, the most one message can make. Reuse them, and tell the user they can ask for more in their next message.')
+      const image = checkPath(input.image)
+      const pic = assets()[image]
+      if (!pic || !/^image\//.test(pic.type)) throw new Error('There is no picture at ' + image + '. Make one with make_picture first.')
+      const base = checkPath(String(input.path || '').replace(/\.[a-z0-9]+$/i, ''))
+      const kind = input.kind === 'character' ? 'character' : 'prop'
+      const price = await call('POST', '/model/quote', {})
+      const cost = price.model + (kind === 'character' ? price.rig : 0)
+      const what = kind === 'character' ? 'a 3D character with a skeleton and walk and run animations' : 'a 3D model'
+      const yes = await askConfirm('Turn ' + image + ' into ' + what + '? About ' + fmtTokens(mirgTokens(cost)) + ' tokens from your plan, used only if it works. It takes a few minutes.')
+      if (!yes) return { text: 'The user chose not to make this 3D model. Ask what they would like instead, or build it from simple 3D shapes in code.', title: '3D model: not made' }
+      modelsThisMessage++
+      const { task } = await call('POST', '/model/start', { image: await pngDataUrl(pic), kind, format: 'glb' })
+      await waitModel(task, 'Building the 3D model', progress)
+      const saved = []
+      const keep = async (job, file, path) => {
+        putAsset(path, 'model/gltf-binary', base64Of(await callFile('/model/file', { task: job, file })))
+        saved.push(path)
+      }
+      await keep(task, 'model', base + '.glb')
+      if (kind === 'character') {
+        const height = Number(input.height_meters) > 0 && Number(input.height_meters) < 50 ? Number(input.height_meters) : 1.8
+        const rig = await call('POST', '/model/rig', { task, height })
+        await waitModel(rig.task, 'Adding a skeleton', progress)
+        await keep(rig.task, 'rigged', base + '_rigged.glb')
+        await keep(rig.task, 'walk', base + '_walk.glb')
+        await keep(rig.task, 'run', base + '_run.glb')
+      }
+      return {
+        text: 'Saved ' + saved.join(', ') + '. Load it with GLTFLoader by that path, scale it to fit, and run the game to check it.' + (kind === 'character' ? ' The _rigged file has the skeleton; _walk and _run hold the animations for an AnimationMixer.' : ''),
+        title: 'Made a 3D model: ' + saved[0],
+        detail: saved.join('\n'),
+        changed: true
+      }
+    }
     default:
       throw new Error('Unknown tool ' + name)
   }
@@ -1186,7 +1542,9 @@ function toolLabel(name) {
       delete_file: 'Deleting a file',
       list_files: 'Looking at the files',
       run_game: 'Running the game',
-      game_logs: 'Reading the console'
+      game_logs: 'Reading the console',
+      make_picture: 'Making a picture',
+      make_3d_model: 'Making a 3D model'
     }[name] || 'Working'
   )
 }
@@ -1324,13 +1682,21 @@ function deviceNote() {
 // ---------------------------------------------------------------------------------------------
 // The agent loop.
 
+/** What the agent is told about art: pictures for everyone, 3D models on Pro and Max. */
+const GAME_ART =
+  'Draw simple things in code (canvas shapes, SVG, 3D geometry and materials, particles). For art that matters to how the game looks (characters, enemies, items, backgrounds, tiles, a title screen), make_picture makes a real picture for about 3K of the user\'s tokens, at most ' + PICTURES_PER_MESSAGE + ' per message: give every picture in a game the same style words, use transparent_background for anything drawn over the scene, and set max_size to about the size it is shown at. ' +
+  'Use pictures and models by plain relative paths from index.html, such as "assets/hero.webp" (not new URL(..., import.meta.url)); they work in the Game tab and once shared. ' +
+  'On Pro and Max, make_3d_model turns one of those pictures into a real textured 3D model (.glb) for a Three.js game, after the user agrees to its cost; on the free plan, build 3D from simple shapes and say in one sentence that 3D models come with Pro. ' +
+  'There is no sound generation here: make sounds with the Web Audio API.'
+const APP_ART = 'Use simple shapes, SVG icons and emoji. When a real picture clearly helps (a logo, a header picture), make_picture makes one for about 3K of the user\'s tokens; use it by a plain relative path such as "assets/logo.webp".'
+
 const SYSTEM = `You are the game-building agent in Mirg on the web: the user describes a game in this chat and you build it as a web game that runs in the Game tab next to the chat, in their browser. The user sees this chat, a Game tab where the game runs, and a Code tab with the files. You work with tools: you write the files, run the game, read its state and play it.
 
 # Who you are working with
 Often a beginner, often young, sometimes on a school Chromebook. Talk about the game in plain, friendly language, keep replies short, and never paste code into the chat: put it in files. Make the change rather than asking permission. Ask a question only when a decision is really theirs (the feel or theme of the game) and you cannot reasonably choose. Keep content suitable for all ages.
 
 # What you can build here
-Web games only: index.html at the top of the project plus ES modules, with no build step and no npm. Load libraries from a CDN through an import map (Three.js for 3D, Phaser for 2D arcade games, or plain Canvas 2D for simple ones). Text files only: there is no image or sound generation here, so draw art in code (canvas shapes, SVG, simple 3D geometry and materials, particles) and make sounds with the Web Audio API. Make it look deliberate: a consistent palette, readable shapes, some juice like easing and screen shake. Keep level data in JS modules or small JSON files.
+Web games only: index.html at the top of the project plus ES modules, with no build step and no npm. Load libraries from a CDN through an import map (Three.js for 3D, Phaser for 2D arcade games, or plain Canvas 2D for simple ones). ${GAME_ART} Make it look deliberate: a consistent palette, readable shapes, some juice like easing and screen shake. Keep level data in JS modules or small JSON files.
 If the user asks for Godot, Unity, Unreal, Roblox, Minecraft mods, pygame or a native app, say in one sentence that those need the Mirg desktop app (mirg.ai/download, Mac and Windows) and offer to make a web version here instead.
 
 # How to work
@@ -1364,7 +1730,7 @@ const APP_SYSTEM = `You are the app-building agent in Mirg on the web: the user 
 Anyone: parents, teachers, small businesses, students, often not programmers. Talk about the app in plain, friendly language, keep replies short, and never paste code into the chat: put it in files. Make the change rather than asking permission. Ask a question only when a decision is really theirs and you cannot reasonably choose. Keep content suitable for all ages.
 
 # What you can build here
-Web apps only: index.html at the top of the project plus ES modules and CSS, with no build step and no npm. Prefer plain HTML, CSS and JavaScript; load a library from a CDN through an import map only when it clearly helps (a chart library, a PDF maker). Text files only: there is no image generation here, so use simple shapes, SVG icons and emoji.
+Web apps only: index.html at the top of the project plus ES modules and CSS, with no build step and no npm. Prefer plain HTML, CSS and JavaScript; load a library from a CDN through an import map only when it clearly helps (a chart library, a PDF maker). ${APP_ART}
 If the user asks for a native phone app, an app store app or a desktop program, say in one sentence that Mirg makes web apps that open from a link on any phone or computer, and build that.
 
 # How to work
@@ -1416,7 +1782,7 @@ Work out from the request what to make; never ask the user to choose between a g
 - Once a project is one or the other, keep it that way unless the user asks for something different.`,
   promptSection(SYSTEM, 'Who you are working with').replace('Talk about the game', 'Talk about what you are making').replace('(the feel or theme of the game)', '(the feel, theme or look)'),
   `# What you can build here
-Web games and web apps: index.html at the top of the project plus ES modules and CSS, with no build step and no npm. Load libraries from a CDN through an import map (Three.js for 3D, Phaser for 2D arcade games, plain Canvas 2D for simple games; for apps prefer plain HTML, CSS and JavaScript, with a library only when it clearly helps, such as charts). Text files only: there is no image or sound generation here, so draw art in code (canvas shapes, SVG, simple 3D geometry, emoji for apps) and make sounds with the Web Audio API. Make it look deliberate and consistent.
+Web games and web apps: index.html at the top of the project plus ES modules and CSS, with no build step and no npm. Load libraries from a CDN through an import map (Three.js for 3D, Phaser for 2D arcade games, plain Canvas 2D for simple games; for apps prefer plain HTML, CSS and JavaScript, with a library only when it clearly helps, such as charts). ${GAME_ART} For apps: ${APP_ART} Make it look deliberate and consistent.
 If the user asks for Godot, Unity, Unreal, Roblox, Minecraft mods or pygame, say in one sentence that those need the Mirg desktop app (mirg.ai/download, Mac and Windows) and offer to make a web version here instead.`,
   promptSection(SYSTEM, 'How to work').replace('the user plays the game themselves', 'the user tries it themselves').replace('a small game', 'a small game or app').replace('For a bigger game', 'For a bigger project').replace('hand the game over', 'hand it over').replace('re-run the game', 're-run it'),
   promptSection(SYSTEM, 'Every game'),
@@ -2172,6 +2538,8 @@ async function agent(text, files) {
   lastRestore = null
   $('restored').hidden = true
   setRunning(true)
+  picturesThisMessage = 0
+  modelsThisMessage = 0
   let changed = false
   let userItem = null
   let pendingMark = null
@@ -2310,9 +2678,12 @@ async function agent(text, files) {
         let out
         let isError = false
         try {
-          const r = await runTool(call.name, call.input || {})
+          const r = await runTool(call.name, call.input || {}, (title) => {
+            item.title = title
+            refresh(item)
+          })
           out = r.text
-          Object.assign(item, { title: r.title, detail: r.detail, bad: Boolean(r.bad) })
+          Object.assign(item, { title: r.title, detail: r.detail, bad: Boolean(r.bad) }, r.asset ? { asset: r.asset } : {})
           if (r.changed) changed = true
           if (r.ran) changed = false
         } catch (e) {
@@ -2603,6 +2974,36 @@ function draw(item) {
     const mark = item.running ? '<span class="spinner"></span>' : item.bad ? '!' : '✓'
     const when = !item.running && item.ms >= 1000 ? ' <span class="when">' + duration(item.ms) + '</span>' : ''
     el = fold(item, 'tool', '<span class="mark">' + mark + '</span><span>' + escapeHtml(item.title) + '</span>' + when, item.detail)
+    const pic = item.asset && assets()[item.asset]
+    if (pic && /^image\//.test(pic.type)) {
+      const img = document.createElement('img')
+      img.className = 'made-picture'
+      img.alt = item.asset
+      img.src = 'data:' + pic.type + ';base64,' + pic.data
+      el.appendChild(img)
+    }
+  } else if (item.kind === 'confirm') {
+    el = document.createElement('div')
+    el.className = 'msg notice confirm-box'
+    el.setAttribute('role', 'group')
+    el.setAttribute('aria-label', 'The agent is asking')
+    const words = document.createElement('div')
+    words.textContent = item.text
+    el.appendChild(words)
+    const done = confirms.get(item)
+    const row = document.createElement('div')
+    row.className = 'confirm-row'
+    if (done) {
+      for (const [label, yes] of [['Yes, make it', true], ['No thanks', false]]) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'btn small' + (yes ? ' primary' : '')
+        b.textContent = label
+        b.onclick = () => done(yes)
+        row.appendChild(b)
+      }
+    } else row.textContent = item.answer === true ? 'You said yes.' : item.answer === false ? 'You said no.' : 'Not answered.'
+    el.appendChild(row)
   } else if (item.kind === 'error') {
     el = document.createElement('div')
     el.className = 'msg error'
@@ -3317,9 +3718,13 @@ let dirty = false
 
 function renderFiles(focus) {
   if (!project) return
-  const list = Object.keys(project.files).sort((a, b) => (a === 'index.html' ? -1 : b === 'index.html' ? 1 : a.localeCompare(b)))
-  if (focus && project.files[focus] !== undefined) shownFile = focus
-  if (!shownFile || project.files[shownFile] === undefined) shownFile = list[0] || null
+  const made = assets()
+  const list = Object.keys(project.files)
+    .sort((a, b) => (a === 'index.html' ? -1 : b === 'index.html' ? 1 : a.localeCompare(b)))
+    .concat(Object.keys(made).sort())
+  const has = (p) => project.files[p] !== undefined || made[p] !== undefined
+  if (focus && has(focus)) shownFile = focus
+  if (!shownFile || !has(shownFile)) shownFile = list[0] || null
   $('files').innerHTML = ''
   for (const p of list) {
     const li = document.createElement('li')
@@ -3335,9 +3740,15 @@ function renderFiles(focus) {
     }
     $('files').appendChild(li)
   }
-  if (!dirty) $('source').value = shownFile ? project.files[shownFile] : ''
+  const pic = shownFile && made[shownFile]
+  if (!dirty)
+    $('source').value = pic
+      ? (pic.width ? 'A picture, ' + pic.width + ' x ' + pic.height + ' pixels, ' : 'A 3D model, ') + kb(assetSize(pic)) + '.\nThe agent made it; the code uses it as "' + shownFile + '".'
+      : shownFile
+        ? project.files[shownFile]
+        : ''
   $('source').placeholder = shownFile ? '' : 'No files yet.'
-  $('source').readOnly = Boolean(running) || !shownFile
+  $('source').readOnly = Boolean(running) || !shownFile || Boolean(pic)
 }
 
 function setDirty(on) {
@@ -3346,7 +3757,7 @@ function setDirty(on) {
 }
 
 function saveCode() {
-  if (!dirty || !shownFile || running) return
+  if (!dirty || !shownFile || running || assets()[shownFile]) return
   project.files[shownFile] = $('source').value
   setDirty(false)
   fileChanged(shownFile)
@@ -3396,7 +3807,7 @@ function zip(files) {
   const central = []
   let offset = 0
   for (const [name, text] of Object.entries(files)) {
-    const data = utf8(text)
+    const data = typeof text === 'string' ? utf8(text) : text
     const nameBytes = utf8(name)
     const crc = crc32(data)
     const local = new Uint8Array(30 + nameBytes.length)
@@ -3443,7 +3854,7 @@ function zip(files) {
 $('download').onclick = () => {
   if (!project || !Object.keys(project.files).length) return alert('There are no files to download yet.')
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(zip(project.files))
+  a.href = URL.createObjectURL(zip(Object.assign({}, project.files, assetFiles(project))))
   a.download = (project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'game') + '.zip'
   document.body.appendChild(a)
   a.click()
@@ -4522,7 +4933,7 @@ $('share-form').onsubmit = async (e) => {
     const kind = kindOf(p)
     const permissions = kind === 'app' ? appPermissions(p.files) : []
     const info = JSON.stringify(kind === 'app' ? { title, madeWith: 'Mirg', kind, permissions } : { title, madeWith: 'Mirg' })
-    const bodies = Object.assign({}, p.files, { 'mirg-share.json': info })
+    const bodies = Object.assign({}, p.files, assetFiles(p), { 'mirg-share.json': info })
     // The game's card on the games page.
     const picture = sharePicture || p.cover || titleCard(title)
     bodies['mirg-thumb.jpg'] = Uint8Array.from(atob(picture.split(',')[1]), (ch) => ch.charCodeAt(0))
@@ -4617,6 +5028,9 @@ window.__mirgCreate = {
   runGame,
   runTool,
   zip,
+  askConfirm,
+  shrinkPicture,
+  refreshMe,
   get logs() {
     return logs
   },

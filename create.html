@@ -13,7 +13,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <link rel="canonical" href="https://mirg.ai/create" />
     <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="create.css?v=31" />
+    <link rel="stylesheet" href="create.css?v=32" />
   </head>
   <body>
     <!-- Start: describe a game, or open one made before. -->
@@ -91,6 +91,7 @@
           <div class="log" id="log" aria-live="polite"></div>
           <div class="banner" id="restored" hidden><span>Restored. The game is back to how it was before that message.</span><button type="button" class="linklike" id="undo-restore">Undo</button></div>
           <div class="queue" id="queue" hidden></div>
+          <div class="usage-warn" id="usage-warn" role="status" hidden></div>
           <form class="composer" id="composer">
             <div class="pending" id="pending" hidden></div>
             <textarea id="input" rows="2" maxlength="200000" placeholder="Ask for a change: a new feature, a different look, something to fix…"></textarea>
@@ -296,6 +297,6 @@
 
     <script src="site.js?v=31"></script>
     <script src="apphost.js?v=3"></script>
-    <script type="module" src="create.js?v=42"></script>
+    <script type="module" src="create.js?v=43"></script>
   </body>
 </html>

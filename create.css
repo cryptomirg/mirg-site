@@ -1842,3 +1842,74 @@ select:not([multiple]) {
   margin-top: 8px;
   flex-wrap: wrap;
 }
+
+/* The plan-usage heads-up above the chat, at 25, 50, 75 and 90%. */
+.usage-warn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 10px 0;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: 13px;
+  line-height: 1.35;
+  animation: usage-warn-in 0.2s ease-out;
+}
+.usage-warn[hidden] {
+  display: none;
+}
+.usage-warn-meter {
+  flex: 0 0 34px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+.usage-warn-meter span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--text);
+}
+.usage-warn-text {
+  flex: 1;
+  min-width: 0;
+}
+.usage-warn-text span {
+  color: var(--muted);
+}
+.usage-warn .btn {
+  white-space: nowrap;
+}
+.usage-warn-close {
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 6px;
+}
+.usage-warn.level-75 {
+  border-color: #6b5520;
+  background: #1f1a0d;
+}
+.usage-warn.level-75 .usage-warn-meter span {
+  background: #f0b94a;
+}
+.usage-warn.level-90 {
+  border-color: #7a2f2f;
+  background: #221010;
+}
+.usage-warn.level-90 .usage-warn-meter span {
+  background: var(--error);
+}
+@keyframes usage-warn-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-warn {
+    animation: none;
+  }
+}

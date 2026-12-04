@@ -288,6 +288,100 @@ async function refreshMe() {
     if (!session()) me = null
   }
   renderAccount()
+  renderUsageWarn()
+}
+
+// A heads-up above the chat as the plan gets used: at 25, 50, 75 and 90% of it (or of the free
+// tokens), each shown once per billing period until closed. Past 100% the limit message takes over.
+const USAGE_STEPS = [25, 50, 75, 90]
+function usageWarnState() {
+  if (!me || me.suspended) return null
+  const freeOnce = me.plan === 'free' && me.free && me.free.totalMicros > 0
+  const used = freeOnce ? me.free.usedMicros : me.usedMicros
+  const of = freeOnce ? me.free.totalMicros : me.allowanceMicros
+  if (!(of > 0)) return null
+  const pct = Math.floor((used / of) * 100)
+  const step = USAGE_STEPS.filter((s) => pct >= s).pop()
+  if (!step || pct >= 100) return null
+  const period = freeOnce ? 'free-' + (me.free.resetsAt || 'once') : me.periodEnd || 'now'
+  return { step, pct, freeOnce, leftMicros: of - used, key: 'mirg-usage-warned:' + me.plan + ':' + period }
+}
+function renderUsageWarn() {
+  const box = $('usage-warn')
+  if (!box) return
+  const w = usageWarnState()
+  let closed = 0
+  try {
+    closed = w ? Number(localStorage.getItem(w.key)) || 0 : 0
+  } catch {}
+  if (!w || w.step <= closed) {
+    box.hidden = true
+    return
+  }
+  const plan = PLAN_NAMES[me.plan] || 'Free'
+  const what = w.freeOnce ? 'your free tokens' : 'your ' + plan + ' plan'
+  const resets = !w.freeOnce && me.periodEnd ? ', resets ' + new Date(me.periodEnd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''
+  box.className = 'usage-warn level-' + w.step
+  box.innerHTML = ''
+  const bar = document.createElement('span')
+  bar.className = 'usage-warn-meter'
+  bar.innerHTML = '<span style="width:' + w.pct + '%"></span>'
+  const text = document.createElement('span')
+  text.className = 'usage-warn-text'
+  text.innerHTML = '<strong>' + w.step + '% of ' + escapeHtml(what) + ' used.</strong> <span>About ' + fmtTokens(mirgTokens(w.leftMicros)) + ' tokens left' + escapeHtml(resets) + '.</span>'
+  box.append(bar, text)
+  // The way up from here: Pro from free, Max from Pro (in the billing portal, as Pro already pays),
+  // and on Max, the extra usage in Settings.
+  const action =
+    me.plan === 'free'
+      ? { label: 'Upgrade to Pro', path: '/billing/checkout?plan=pro' }
+      : me.plan === 'pro'
+        ? { label: 'Upgrade to Max', path: me.gift && !me.gift.card ? '/billing/checkout?plan=max' : '/billing/portal' }
+        : me.extra && !me.extra.enabled
+          ? { label: 'Extra usage', settings: true }
+          : null
+  if (action) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'btn small' + (w.step >= 75 ? ' primary' : '')
+    b.textContent = action.label
+    b.onclick = async () => {
+      if (action.settings) {
+        location.hash = '#settings'
+        return
+      }
+      call('POST', '/track', { kind: 'upgrade_click' }).catch(() => undefined)
+      // Opened now, while the click still counts, so the browser does not block it as a pop-up.
+      const tab = window.open('', '_blank')
+      b.disabled = true
+      try {
+        const { url } = await call('POST', action.path)
+        if (!/^https:\/\//.test(url)) throw new Error('The billing page address was not valid.')
+        if (tab) tab.location.href = url
+        else location.href = url
+      } catch (e) {
+        if (tab) tab.close()
+        alert(e.message)
+      } finally {
+        b.disabled = false
+      }
+    }
+    box.appendChild(b)
+  }
+  const x = document.createElement('button')
+  x.type = 'button'
+  x.className = 'icon-btn usage-warn-close'
+  x.title = 'Close'
+  x.setAttribute('aria-label', 'Close this notice')
+  x.textContent = '×'
+  x.onclick = () => {
+    try {
+      localStorage.setItem(w.key, String(w.step))
+    } catch {}
+    box.hidden = true
+  }
+  box.appendChild(x)
+  box.hidden = false
 }
 
 const PLAN_NAMES = { free: 'Free', pro: 'Pro', max: 'Max' }
@@ -1287,8 +1381,29 @@ const TOOLS = [
   { name: 'list_files', description: 'List the files in the project with their sizes.', input_schema: { type: 'object', properties: {} } },
   {
     name: 'read_file',
-    description: 'Read a text file from the project.',
-    input_schema: { type: 'object', properties: { path: { type: 'string', description: 'Path relative to the project, e.g. "js/main.js".' } }, required: ['path'] }
+    description: 'Read a text file from the project. For a long file, read only the lines you need (find them with search first).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path relative to the project, e.g. "js/main.js".' },
+        start_line: { type: 'integer', minimum: 1, description: 'First line to read (1-based).' },
+        end_line: { type: 'integer', minimum: 1, description: 'Last line to read (inclusive).' }
+      },
+      required: ['path']
+    }
+  },
+  {
+    name: 'search',
+    description: 'Search the text files of the project with a regular expression. Returns matching lines as path:line: text. Use it to find where something is before reading or editing, instead of reading whole files.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', description: 'JavaScript regular expression, e.g. "function spawnCar|class Car".' },
+        path: { type: 'string', description: 'Only search this file or folder, e.g. "js/" (optional).' },
+        case_sensitive: { type: 'boolean' }
+      },
+      required: ['pattern']
+    }
   },
   {
     name: 'write_file',
@@ -1386,7 +1501,7 @@ async function runTool(name, input, progress) {
       const text =
         list.length || pics.length
           ? list
-              .map((p) => p + ' (' + utf8(files[p]).length + ' bytes)')
+              .map((p) => p + ' (' + files[p].split('\n').length + ' lines)')
               .concat(pics.map((p) => p + ' (' + (made[p].width ? 'picture, ' + made[p].width + 'x' + made[p].height + ', ' : '3D model, ') + kb(assetSize(made[p])) + ')'))
               .join('\n')
           : 'The project is empty.'
@@ -1396,8 +1511,34 @@ async function runTool(name, input, progress) {
       const path = checkPath(input.path)
       if (isAsset(path)) throw notText(path)
       if (files[path] === undefined) throw new Error('There is no file ' + path + '.')
-      const t = files[path]
-      return { text: t.length > 60000 ? t.slice(0, 60000) + '\n…(file continues; it is ' + t.length + ' characters long)' : t, title: 'Read ' + path }
+      let t = files[path]
+      const total = t.split('\n').length
+      let title = 'Read ' + path
+      if (input.start_line || input.end_line) {
+        const from = Math.max(1, Number(input.start_line) || 1)
+        const to = Math.min(total, Number(input.end_line) || total)
+        t = t.split('\n').slice(from - 1, to).join('\n')
+        title += ' · lines ' + from + '–' + to
+        if (!t) t = '(no lines there: the file has ' + total + ' lines)'
+      }
+      return { text: t.length > 60000 ? t.slice(0, 60000) + '\n…(file continues; it is ' + total + ' lines long. Read the rest with start_line and end_line.)' : t, title }
+    }
+    case 'search': {
+      let re
+      try {
+        re = new RegExp(String(input.pattern || ''), input.case_sensitive ? '' : 'i')
+      } catch (e) {
+        throw new Error('That is not a valid regular expression: ' + e.message)
+      }
+      const only = input.path ? String(input.path).replace(/^\.?\//, '') : ''
+      const hits = []
+      for (const p of Object.keys(files).sort()) {
+        if (only && !(p === only || p.startsWith(only.endsWith('/') ? only : only + '/'))) continue
+        const lines = files[p].split('\n')
+        for (let i = 0; i < lines.length && hits.length < 200; i++) if (re.test(lines[i])) hits.push(p + ':' + (i + 1) + ': ' + lines[i].trim().slice(0, 240))
+      }
+      const text = hits.length ? hits.join('\n') + (hits.length >= 200 ? '\n…(more matches not shown; narrow the pattern)' : '') : 'No matches.'
+      return { text, title: 'Searched for ' + String(input.pattern).slice(0, 40) + ' · ' + (hits.length >= 200 ? '200+' : hits.length) + (hits.length === 1 ? ' match' : ' matches'), detail: clip(text, 8000) }
     }
     case 'write_file': {
       const path = checkPath(input.path)
@@ -1539,6 +1680,7 @@ function toolLabel(name) {
       append_file: 'Writing a file',
       edit_file: 'Editing a file',
       read_file: 'Reading a file',
+      search: 'Searching the code',
       delete_file: 'Deleting a file',
       list_files: 'Looking at the files',
       run_game: 'Running the game',
@@ -1704,7 +1846,7 @@ The loop is: build, run, fix. You do not playtest here: the user plays the game 
 - Write all the files of a small game in one reply. A single reply must not write more than about 250 lines of code in total, thinking included in its length: a longer reply is cut off and the user pays for it without getting anything. For a bigger game, split the code into modules of up to about 200 lines and write one per reply; write a longer file in parts (write_file with the first part, then append_file in the following replies).
 - Plan briefly before writing code: the plan is not shown to the user and counts toward the reply's length.
 - Then call run_game once. Errors it reports are yours to fix before you reply; when it reports none, stop and hand the game over.
-- Every step costs the user part of their plan, so do not re-read files you just wrote or re-run the game when nothing changed.
+- Every step costs the user part of their plan, so do not re-read files you just wrote or re-run the game when nothing changed. Once the project is bigger than a few files, never read a whole long file to change one part: find the spot with search, read just those lines with start_line and end_line, and change them with edit_file. Keep each module focused on one thing (player, cars, map, UI) so a change touches one small file.
 - Match the build to the request: "a simple Pong game" wants a small, clean game, not title screens, settings and systems nobody asked for.
 - Finish with a short summary of what changed and how to play (the controls), not a list of files.
 
@@ -1738,7 +1880,7 @@ The loop is: build, run, fix. The user tries the app themselves and tells you wh
 - Write all the files of a small app in one reply. A single reply must not write more than about 250 lines of code in total, thinking included in its length: a longer reply is cut off and the user pays for it without getting anything. For a bigger app, split the code into modules of up to about 200 lines and write one per reply; write a longer file in parts (write_file with the first part, then append_file in the following replies).
 - Plan briefly before writing code: the plan is not shown to the user and counts toward the reply's length.
 - Then call run_game once (it runs the app). Errors it reports are yours to fix before you reply; when it reports none, stop and hand the app over.
-- Every step costs the user part of their plan, so do not re-read files you just wrote or re-run the app when nothing changed.
+- Every step costs the user part of their plan, so do not re-read files you just wrote or re-run the app when nothing changed. Once the project is bigger than a few files, never read a whole long file to change one part: find the spot with search, read just those lines with start_line and end_line, and change them with edit_file. Keep each module focused on one thing (player, cars, map, UI) so a change touches one small file.
 - Match the build to the request: a simple tool should stay simple. Finish with a short summary of what it does and how to use it, not a list of files.
 
 # Every app

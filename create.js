@@ -12,7 +12,42 @@ const MAX_FILE_BYTES = 400_000
 const MAX_FILES = 60
 
 const $ = (id) => document.getElementById(id)
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// Timers for the build itself. A browser slows a background tab's timers (to about once a minute
+// after a while), which would make a build crawl while the person looks at another tab; a worker's
+// timers keep time, so the build's waits run on one when the browser allows it.
+const bgTimer = (() => {
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(['onmessage=function(e){setTimeout(function(){postMessage(e.data.id)},e.data.ms)}'], { type: 'text/javascript' })))
+    const waiting = new Map()
+    let n = 0
+    w.onmessage = (e) => {
+      const f = waiting.get(e.data)
+      waiting.delete(e.data)
+      if (f) f()
+    }
+    return {
+      set(fn, ms) {
+        const id = ++n
+        waiting.set(id, fn)
+        w.postMessage({ id, ms })
+        return id
+      },
+      clear: (id) => waiting.delete(id)
+    }
+  } catch (e) {
+    return null
+  }
+})()
+/** setTimeout that keeps time in a background tab. Returns a handle for cancel(). */
+function later(fn, ms) {
+  return bgTimer ? { w: bgTimer.set(fn, ms) } : { t: setTimeout(fn, ms) }
+}
+function cancel(h) {
+  if (!h) return
+  if (h.w) bgTimer.clear(h.w)
+  else clearTimeout(h.t)
+}
+const sleep = (ms) => new Promise((r) => later(r, ms))
 const store = {
   get(k) {
     try {
@@ -1382,9 +1417,9 @@ function runGame() {
     return Promise.resolve(true)
   }
   loaded = new Promise((resolve) => {
-    const t = setTimeout(() => resolve(false), 8000)
+    const t = later(() => resolve(false), 8000)
     pending.set('load', () => {
-      clearTimeout(t)
+      cancel(t)
       resolve(true)
     })
   })
@@ -1603,12 +1638,12 @@ function ask(message, timeout) {
   if (!frame) return Promise.resolve({ ok: false, value: 'The game is not running. Call run_game first.' })
   const id = newId()
   return new Promise((resolve) => {
-    const t = setTimeout(() => {
+    const t = later(() => {
       pending.delete(id)
       resolve({ ok: false, value: 'The game did not answer within ' + timeout / 1000 + ' seconds (it may be frozen in a loop).' })
     }, timeout)
     pending.set(id, (m) => {
-      clearTimeout(t)
+      cancel(t)
       resolve(m)
     })
     frame.contentWindow.postMessage(Object.assign({ id }, message), '*')

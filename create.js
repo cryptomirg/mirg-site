@@ -1522,7 +1522,16 @@ $('watch-anyway').onclick = () => {
  */
 async function showGameForAgent() {
   if ($('game-wrap').hidden) showTab('game')
-  await new Promise((r) => requestAnimationFrame(() => r()))
+  // One frame for the Game tab to lay out. A browser draws no frames in a tab that is in the
+  // background, so never wait on that alone: a build must not stall while the person looks elsewhere.
+  await new Promise((r) => {
+    requestAnimationFrame(() => r())
+    setTimeout(r, 100)
+  })
+}
+/** Said to the AI when the Mirg tab is in the background: the browser pauses the game there. */
+function backgroundNote() {
+  return document.hidden ? ' The Mirg tab is in the background right now, so the browser has paused the game: this shows it as it was, and moving or timing-based play will not advance until the person comes back. Check what you can by reading state with game_eval.' : ''
 }
 
 /** New console warnings and errors since the agent was last told, for the end of a tool's answer. */
@@ -2002,7 +2011,7 @@ async function runTool(name, input, progress) {
     }
     case 'game_screenshot': {
       const shot = await gameShot()
-      const text = 'Screenshot of the game (' + shot.width + 'x' + shot.height + '). ' + describeDevice() + '.' + recentErrors()
+      const text = 'Screenshot of the game (' + shot.width + 'x' + shot.height + '). ' + describeDevice() + '.' + backgroundNote() + recentErrors()
       return { text, title: 'Looked at the game', image: { mediaType: 'image/jpeg', data: shot.data }, shot: shot.url }
     }
     case 'game_input': {
@@ -2052,7 +2061,7 @@ async function runTool(name, input, progress) {
         shot = await gameShot()
       } catch (e) {}
       const errors = recentErrors()
-      const text = 'Input sent.' + (shot ? ' Screenshot after the sequence (' + shot.width + 'x' + shot.height + ').' : ' No screenshot could be taken afterwards.') + errors
+      const text = 'Input sent.' + (shot ? ' Screenshot after the sequence (' + shot.width + 'x' + shot.height + ').' : ' No screenshot could be taken afterwards.') + backgroundNote() + errors
       return {
         text,
         title: 'Played it (' + steps.length + (steps.length === 1 ? ' input)' : ' inputs)'),

@@ -797,8 +797,9 @@ function titleOf(files) {
 // path -> { type, data (base64), width, height }. They cost the user's tokens, so Restore keeps them.
 
 const IMAGE_MODEL = 'gpt-image-2.5-flare'
-const MAX_ASSETS = 60
-const MAX_ASSET_TOTAL = 60 * 1024 * 1024
+// Room for Mirg Library items (a PBR texture is 4 or 5 files). 100 MB is also the most a shared game can be.
+const MAX_ASSETS = 120
+const MAX_ASSET_TOTAL = 100 * 1024 * 1024
 const PICTURES_PER_MESSAGE = 4
 const MODELS_PER_MESSAGE = 2
 const SOUNDS_PER_MESSAGE = 4
@@ -826,6 +827,7 @@ function gameAssets(p) {
 const assetSize = (a) => Math.floor((a.data.length * 3) / 4)
 /** What a binary file in the project is, in a few words, for the agent and the Code tab. */
 function assetKind(a) {
+  if (/radiance|exr/.test(a.type)) return 'HDRI'
   if (/^image\//.test(a.type)) return 'picture'
   if (/^audio\//.test(a.type)) return 'sound'
   if (/^model\//.test(a.type)) return '3D model'
@@ -1618,6 +1620,373 @@ function logText(entries, max) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The Mirg Library: CC0 HDRIs, PBR textures, 3D models and sounds that Mirg hosts. Using them costs
+// the user no tokens. library_add saves an item's files in the project under lib/<id>/, like the
+// pictures make_picture makes, so they work in the preview, once shared and in the .zip, and lists
+// the item in LICENSES.txt. The desktop app does the same, with the same names and file format.
+
+const LIBRARY_URL = 'https://dlnmbeqdtpyjkprkxfvt.supabase.co/storage/v1/object/public/library/v1/catalog.json'
+const LIBRARY_PER_MESSAGE = 40
+const LIBRARY_RESULTS = 15
+const LIBRARY_KINDS = ['hdri', 'texture', 'model', 'sound']
+let libraryThisMessage = 0
+/** The catalog, fetched once a visit (a promise), or null until asked for or after it failed. */
+let libraryCatalog = null
+
+/** A test may point at its own catalog. */
+const libraryUrl = () => window.__MIRG_LIBRARY_URL || LIBRARY_URL
+
+function loadLibrary() {
+  if (!libraryCatalog) {
+    const from = libraryUrl()
+    libraryCatalog = (async () => {
+      const unreachable = 'The Mirg Library could not be reached right now. Make what you need with make_picture, make_3d_model or make_sound, or in code, instead, and try the library again later.'
+      const r = await fetch(from).catch(() => null)
+      if (!r || !r.ok) throw new Error(unreachable)
+      const c = await r.json().catch(() => null)
+      if (!c || !Array.isArray(c.items)) throw new Error(unreachable)
+      const base = new URL(c.base || './', from).href
+      const items = c.items.filter((i) => i && typeof i.id === 'string' && LIBRARY_KINDS.includes(i.kind) && i.files && typeof i.files === 'object')
+      return { base: base.endsWith('/') ? base : base + '/', items }
+    })()
+    // A failure is not kept: the next call tries again.
+    libraryCatalog.catch(() => (libraryCatalog = null))
+  }
+  return libraryCatalog
+}
+
+const libWords = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+
+/** Library items for a search: every word of the query scored over the name, tags, id and description. */
+function librarySearch(items, query, kind) {
+  const words = libWords(query)
+  const phrase = words.join(' ')
+  const scored = []
+  for (const item of items) {
+    if (kind && item.kind !== kind) continue
+    const name = libWords(item.name)
+    const tags = (Array.isArray(item.tags) ? item.tags : []).flatMap(libWords)
+    const id = libWords(item.id)
+    const about = libWords(item.description)
+    let score = 0
+    let missing = 0
+    for (const w of words) {
+      // "rocks" finds "rock" and "rocky" finds "rocky".
+      const stem = w.length > 3 ? w.replace(/(es|s)$/, '') : w
+      const has = (list) => list.some((x) => x === w || x === stem)
+      const starts = (list) => list.some((x) => x.startsWith(stem))
+      let s = 0
+      if (has(name)) s += 5
+      else if (starts(name)) s += 3
+      if (has(tags)) s += 4
+      else if (starts(tags)) s += 2
+      if (has(id)) s += 2
+      if (has(about)) s += 1
+      else if (starts(about)) s += 0.5
+      if (!s) missing++
+      score += s
+    }
+    if (words.length && !score) continue
+    if (words.length > 1 && libWords(item.name).join(' ').includes(phrase)) score += 5
+    // Items matching every word come before ones matching some.
+    score -= missing * 3
+    scored.push({ item, score })
+  }
+  scored.sort((a, b) => b.score - a.score || String(a.item.name).localeCompare(String(b.item.name)))
+  return scored.slice(0, LIBRARY_RESULTS).map((s) => s.item)
+}
+
+/** One search result, for the model: everything it needs to choose and add an item. */
+function libraryLine(item) {
+  const roles = Object.keys(item.files).filter((r) => r !== 'preview')
+  const meta = item.meta && Object.keys(item.meta).length ? ' Meta: ' + JSON.stringify(item.meta) + '.' : ''
+  const has2k = roles.some((r) => /_2k$/.test(r))
+  return (
+    '- ' + item.id + ' (' + item.kind + '): ' + (item.name || item.id) + '. ' +
+    (item.description ? String(item.description).slice(0, 240) + ' ' : '') +
+    (item.bytes ? 'About ' + kb(Number(item.bytes)) + '. ' : '') +
+    'Files: ' + roles.join(', ') + '.' + (has2k ? ' Has 2k.' : '') + meta
+  )
+}
+
+/** Which files of an item to add, as [role, relative path]: what was asked for, or what a game needs, at the size asked for. */
+function libraryPicks(item, size, roles) {
+  const files = item.files
+  const want = Array.isArray(roles) && roles.length ? roles.map(String) : { texture: ['color', 'normal', 'roughness', 'ao', 'metalness'], hdri: ['hdr'], model: ['glb'], sound: ['audio'] }[item.kind]
+  const asked = Array.isArray(roles) && roles.length > 0
+  const picks = []
+  for (const r of want) {
+    const order = /_(1k|2k)$/.test(r) ? [r] : size === '2k' ? [r + '_2k', r, r + '_1k'] : [r, r + '_1k', r + '_2k']
+    const key = order.find((k) => typeof files[k] === 'string')
+    if (!key) {
+      if (asked) throw new Error(item.id + ' has no "' + r + '" file. It has: ' + Object.keys(files).join(', ') + '.')
+      continue
+    }
+    if (!picks.some((p) => p[0] === key)) picks.push([key, files[key]])
+  }
+  if (!picks.length) throw new Error(item.id + ' has none of those files. It has: ' + Object.keys(files).join(', ') + '.')
+  return picks
+}
+
+const LIB_TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', ktx2: 'image/ktx2', hdr: 'image/vnd.radiance', exr: 'image/x-exr', glb: 'model/gltf-binary', gltf: 'model/gltf+json', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4', webm: 'audio/webm' }
+
+/** A short Three.js (or audio) example for what was just added, with its real paths. */
+function librarySnippet(item, saved) {
+  const at = (role) => {
+    const s = saved.find((x) => x.role === role || x.role === role + '_1k' || x.role === role + '_2k')
+    return s && s.path
+  }
+  const q = (p) => JSON.stringify(p)
+  const m = item.meta || {}
+  if (item.kind === 'texture') {
+    const maps = [
+      ['map', 'color', true],
+      ['normalMap', 'normal'],
+      ['roughnessMap', 'roughness'],
+      ['aoMap', 'ao'],
+      ['metalnessMap', 'metalness'],
+      ['displacementMap', 'displacement']
+    ].filter(([, role]) => at(role))
+    return [
+      "import * as THREE from 'three'",
+      'const loader = new THREE.TextureLoader()',
+      'const tex = (path, color) => {',
+      '  const t = loader.load(path)',
+      '  t.wrapS = t.wrapT = THREE.RepeatWrapping',
+      '  t.repeat.set(4, 4) // how many times it tiles across the surface',
+      '  if (color) t.colorSpace = THREE.SRGBColorSpace // only the color map',
+      '  return t',
+      '}',
+      'const material = new THREE.MeshStandardMaterial({',
+      ...maps.map(([key, role, color]) => '  ' + key + ': tex(' + q(at(role)) + (color ? ', true' : '') + '),'),
+      ...(at('metalness') ? ['  metalness: 1,'] : []),
+      ...(at('displacement') ? ['  displacementScale: 0.05, // needs a finely divided geometry'] : []),
+      '})'
+    ].join('\n')
+  }
+  if (item.kind === 'hdri') {
+    return [
+      "import * as THREE from 'three'",
+      "import { RGBELoader } from 'three/addons/loaders/RGBELoader.js' // newer three.js: HDRLoader from 'three/addons/loaders/HDRLoader.js', used the same way",
+      'renderer.toneMapping = THREE.ACESFilmicToneMapping',
+      'const pmrem = new THREE.PMREMGenerator(renderer)',
+      'new RGBELoader().load(' + q(at('hdr')) + ', (hdr) => {',
+      '  hdr.mapping = THREE.EquirectangularReflectionMapping',
+      '  scene.environment = pmrem.fromEquirectangular(hdr).texture // lights every MeshStandardMaterial',
+      '  scene.background = hdr // or keep your own sky or color',
+      '})'
+    ].join('\n')
+  }
+  if (item.kind === 'model') {
+    const anims = Array.isArray(m.animations) && m.animations.length
+    return [
+      "import * as THREE from 'three'",
+      "import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'",
+      'new GLTFLoader().load(' + q(at('glb')) + ', (gltf) => {',
+      '  const model = gltf.scene',
+      '  model.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true })',
+      m.scale_m ? '  // It is about ' + m.scale_m + ' m in its own units: scale it to fit the game.' : '  // Scale it to fit the game: new THREE.Box3().setFromObject(model) gives its size.',
+      '  scene.add(model)',
+      ...(anims
+        ? [
+            '  const mixer = new THREE.AnimationMixer(model) // call mixer.update(delta) every frame',
+            '  mixer.clipAction(THREE.AnimationClip.findByName(gltf.animations, ' + q(String(m.animations[0])) + ') || gltf.animations[0]).play()'
+          ]
+        : []),
+      '})'
+    ].join('\n')
+  }
+  return [
+    'const sound = new Audio(' + q(at('audio')) + ')',
+    ...(m.loop ? ['sound.loop = true'] : []),
+    'sound.volume = 0.6',
+    '// after the first click, tap or key: sound.currentTime = 0; sound.play()',
+    '// or with the Web Audio API: ctx.decodeAudioData(await (await fetch(' + q(at('audio')) + ')).arrayBuffer())'
+  ].join('\n')
+}
+
+// LICENSES.txt: the Mirg Library items in the project, and in a download the code libraries its page
+// loads from a CDN. The desktop app writes the same shape; anything else in the file is kept after it.
+const LICENSES_FILE = 'LICENSES.txt'
+const LICENSES_HEAD = 'Mirg Library assets in this project (all CC0-1.0: free to use, change and sell, no credit required)'
+const LICENSES_CODE_HEAD = 'Code libraries (loaded from a CDN):'
+const CODE_LICENSES = {
+  three: 'MIT License',
+  'three-stdlib': 'MIT License',
+  'three-mesh-bvh': 'MIT License',
+  postprocessing: 'zlib License',
+  '@dimforge/rapier3d-compat': 'Apache License 2.0',
+  '@dimforge/rapier3d': 'Apache License 2.0',
+  '@dimforge/rapier2d-compat': 'Apache License 2.0',
+  'cannon-es': 'MIT License',
+  phaser: 'MIT License',
+  'pixi.js': 'MIT License',
+  'matter-js': 'MIT License',
+  howler: 'MIT License',
+  tone: 'MIT License',
+  'lil-gui': 'MIT License',
+  'simplex-noise': 'MIT License',
+  '@tweenjs/tween.js': 'MIT License',
+  'chart.js': 'MIT License',
+  kaplay: 'MIT License'
+}
+
+function licenseLine(item) {
+  const where = [item.source || 'unknown source', item.author || 'unknown author', item.source_url].filter(Boolean).join(', ')
+  return '- ' + (item.name || item.id) + ' (' + item.id + ') — ' + where
+}
+
+/** The parts of a LICENSES.txt: the library lines Mirg wrote, and anything else in it, kept as it is. */
+function parseLicenses(text) {
+  const assetLines = []
+  const rest = []
+  let mode = null
+  for (const line of String(text || '').split('\n')) {
+    if (line === LICENSES_HEAD) mode = 'assets'
+    else if (line === LICENSES_CODE_HEAD) mode = 'code'
+    else if (mode && line.startsWith('- ')) {
+      if (mode === 'assets') assetLines.push(line)
+    } else if (mode && !line.trim()) continue
+    else {
+      mode = null
+      rest.push(line)
+    }
+  }
+  while (rest.length && !rest[rest.length - 1].trim()) rest.pop()
+  while (rest.length && !rest[0].trim()) rest.shift()
+  return { assetLines, rest: rest.join('\n') }
+}
+
+/** The npm packages a page loads from a CDN (its import map, and script tags), in the order it names them. */
+function cdnPackages(html) {
+  const urls = []
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html')
+  for (const s of doc.querySelectorAll('script[type="importmap"]')) {
+    try {
+      const map = JSON.parse(s.textContent)
+      for (const v of Object.values((map && map.imports) || {})) urls.push(String(v))
+    } catch (e) {}
+  }
+  for (const s of doc.querySelectorAll('script[src]')) urls.push(s.getAttribute('src'))
+  const out = []
+  for (const u of urls) {
+    const m =
+      /^https?:\/\/(?:cdn\.jsdelivr\.net\/npm\/|unpkg\.com\/|esm\.sh\/(?:v\d+\/)?|cdn\.skypack\.dev\/|ga\.jspm\.io\/npm:)((?:@[\w.-]+\/)?[\w.-]+)/i.exec(u) ||
+      /^https?:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/([\w.-]+)\//i.exec(u)
+    if (!m) continue
+    let name = m[1].toLowerCase()
+    if (/cdnjs/i.test(u)) name = { 'three.js': 'three', 'howler': 'howler' }[name] || name
+    if (!out.includes(name)) out.push(name)
+  }
+  return out
+}
+
+/** LICENSES.txt as it should be, from what it says now, any items just added and the page's code libraries. */
+function licensesText(current, added, html) {
+  const { assetLines, rest } = parseLicenses(current)
+  for (const item of added || []) {
+    if (!assetLines.some((l) => l.includes(' (' + item.id + ') — '))) assetLines.push(licenseLine(item))
+  }
+  const code = cdnPackages(html).map((n) => '- ' + n + ' — ' + (CODE_LICENSES[n] || 'see its license on npmjs.com'))
+  const out = []
+  if (assetLines.length) out.push(LICENSES_HEAD, '', ...assetLines)
+  if (code.length) out.push(...(out.length ? [''] : []), LICENSES_CODE_HEAD, ...code)
+  if (rest) out.push(...(out.length ? [''] : []), rest)
+  return out.length ? out.join('\n') + '\n' : ''
+}
+
+/** The project's files for a download: LICENSES.txt brought up to date with the code libraries the page loads. */
+function withLicenses(files) {
+  const text = licensesText(files[LICENSES_FILE], [], files['index.html'])
+  return text ? Object.assign({}, files, { [LICENSES_FILE]: text }) : files
+}
+
+/** Adds one library item's files to the project. Returns the paths saved and how to use them. */
+async function libraryAdd(input, progress) {
+  const id = String(input.id || '').trim()
+  if (!id) throw new Error('Give the id of a library item, from library_search.')
+  const lib = await loadLibrary()
+  const item = lib.items.find((i) => i.id === id)
+  if (!item) throw new Error('There is no "' + id + '" in the Mirg Library. Find ids with library_search.')
+  if (libraryThisMessage >= LIBRARY_PER_MESSAGE) throw new Error('This message already added ' + LIBRARY_PER_MESSAGE + ' library items, the most one message can add. Use what you have, and tell the user you can add more in their next message.')
+  const size = input.size === '2k' ? '2k' : '1k'
+  const picks = libraryPicks(item, size, input.roles)
+  const dir = checkPath('lib/' + id)
+  const files = project.files
+  const all = assets()
+  const plan = picks.map(([role, rel]) => {
+    const name = String(rel).split('/').pop()
+    if (/^[a-z][a-z0-9+.-]*:|^\/|(^|\/)\.\.(\/|$)/i.test(String(rel)) || !name) throw new Error(item.id + ' has a file the library cannot give: ' + rel)
+    const path = checkPath(dir + '/' + name)
+    if (files[path] !== undefined) throw new Error(path + ' is a text file. Delete it first.')
+    return { role, rel: String(rel), path }
+  })
+  libraryThisMessage++
+  const added = []
+  const saved = []
+  try {
+    for (const f of plan) {
+      if (progress) progress('Adding ' + (item.name || item.id) + ' from the Mirg Library')
+      if (!all[f.path]) {
+        const r = await fetch(lib.base + f.rel.split('/').map(encodeURIComponent).join('/'), { signal: running ? running.signal : undefined }).catch((e) => {
+          if (e && e.name === 'AbortError') throw e
+          return null
+        })
+        if (!r || !r.ok) throw new Error('Could not download ' + f.rel + ' from the Mirg Library. Try again, or use something else.')
+        const bytes = new Uint8Array(await r.arrayBuffer())
+        const ext = (f.path.split('.').pop() || '').toLowerCase()
+        const type = LIB_TYPES[ext] || (r.headers.get('content-type') || 'application/octet-stream').split(';')[0]
+        const extra = { library: item.id }
+        if (item.kind === 'sound' && item.meta && Number(item.meta.seconds) > 0) extra.seconds = Number(item.meta.seconds)
+        putAsset(f.path, type, base64Of(bytes), extra)
+        added.push(f.path)
+      }
+      saved.push(f)
+    }
+  } catch (e) {
+    // All of it or none of it.
+    for (const p of added) delete all[p]
+    if (added.length) fileChanged(added[0])
+    throw e
+  }
+  const before = files[LICENSES_FILE]
+  const text = licensesText(before, [item], files['index.html'])
+  if (text !== before) {
+    files[LICENSES_FILE] = text
+    fileChanged(LICENSES_FILE)
+  }
+  const m = item.meta || {}
+  const notes = [
+    m.tileable ? 'It tiles seamlessly.' : '',
+    Array.isArray(m.animations) && m.animations.length ? 'Animations: ' + m.animations.join(', ') + '.' : '',
+    m.scale_m ? 'About ' + m.scale_m + ' m in size.' : '',
+    m.seconds ? m.seconds + ' seconds' + (m.loop ? ', loops seamlessly' : '') + '.' : m.loop ? 'It loops seamlessly.' : ''
+  ].filter(Boolean)
+  const needsAddons = item.kind === 'hdri' || item.kind === 'model'
+  const textOut =
+    'Added ' + (item.name || item.id) + ' from the Mirg Library (free, no tokens used; CC0, listed in LICENSES.txt):\n' +
+    saved.map((f) => '- ' + f.path + ' (' + f.role + ')').join('\n') +
+    '\n' + (notes.length ? notes.join(' ') + '\n' : '') +
+    'Use the files by these plain relative paths. ' +
+    (needsAddons ? 'The import map needs "three" and "three/addons/" (the same three.js version, e.g. "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"). ' : '') +
+    'For example:\n\n' + librarySnippet(item, saved)
+  const color = saved.find((f) => /^color/.test(f.role))
+  const audio = saved.find((f) => f.role === 'audio')
+  return {
+    text: textOut,
+    title: 'Added ' + (item.name || item.id) + ' from the Mirg Library · ' + saved.length + (saved.length === 1 ? ' file' : ' files'),
+    detail: saved.map((f) => f.path).join('\n') + '\n\n' + licenseLine(item).slice(2) + ' (CC0-1.0)',
+    asset: (color && all[color.path] && color.path) || (audio && audio.path) || undefined,
+    thumb: !color && typeof item.files.preview === 'string' ? lib.base + item.files.preview : undefined,
+    changed: true
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The agent's tools.
 
 const TOOLS = [
@@ -1800,6 +2169,35 @@ const TOOLS = [
         loop: { type: 'boolean', description: 'Make it loop seamlessly (ambience, engines). Default false.' }
       },
       required: ['prompt', 'path']
+    }
+  },
+  {
+    name: 'library_search',
+    description:
+      'Search the Mirg Library: real-world, CC0 (free for any use, no credit needed) HDRI skies and lighting, PBR textures (color, normal, roughness, ao maps), 3D models (.glb, some animated) and sounds that Mirg hosts. ' +
+      'Free: no tokens used. Look here first for realistic or detailed art, before make_picture, make_3d_model or make_sound. Returns up to ' + LIBRARY_RESULTS + ' matches with their ids, files and details; add one with library_add.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'A few plain words, e.g. "wet asphalt", "forest sky sunset", "wooden crate", "footsteps gravel".' },
+        kind: { type: 'string', enum: LIBRARY_KINDS, description: 'Only this kind (optional).' }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'library_add',
+    description:
+      'Add an item from the Mirg Library (an id from library_search) to the project, free (no tokens used). Its files are saved under lib/<id>/, e.g. "lib/texture/wet-asphalt-01/color_1k.jpg", and it is listed in LICENSES.txt. ' +
+      'Returns the paths and a ready-to-use Three.js (or audio) example. Use the files by those plain relative paths. At most ' + LIBRARY_PER_MESSAGE + ' items a message.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The item id, e.g. "texture/wet-asphalt-01".' },
+        size: { type: 'string', enum: ['1k', '2k'], description: 'Texture and HDRI resolution. Default 1k, which suits most games and loads fast; 2k for a close-up hero surface or a sharp sky.' },
+        roles: { type: 'array', items: { type: 'string' }, description: 'Only these files, e.g. ["color", "normal"]. Default: what a game needs (for a texture color, normal, roughness, ao and metalness if it has one).' }
+      },
+      required: ['id']
     }
   },
   {
@@ -2097,7 +2495,7 @@ async function runTool(name, input, progress) {
       let type
       let data
       if (made[path]) {
-        if (!/^image\//.test(made[path].type)) throw new Error(path + ' is a ' + assetKind(made[path]) + ', not a picture.')
+        if (assetKind(made[path]) !== 'picture') throw new Error(path + ' is a ' + assetKind(made[path]) + ', not a picture.')
         type = made[path].type
         data = made[path].data
       } else if (files[path] !== undefined && /\.svg$/i.test(path)) {
@@ -2132,6 +2530,20 @@ async function runTool(name, input, progress) {
       const text = 'Saved ' + path + ' (' + (out.seconds ? out.seconds + ' seconds, ' : '') + kb(assetSize(assets()[path])) + ')' + (body.loop ? ', made to loop' : '') + '. Play it by that path. You cannot hear it: tell the user what you made so they can listen.'
       return { text, title: 'Made a sound: ' + path, detail: prompt, asset: path, changed: true }
     }
+    case 'library_search': {
+      const query = String(input.query || '').trim()
+      const kind = LIBRARY_KINDS.includes(input.kind) ? input.kind : ''
+      if (!query && !kind) throw new Error('Give a query, such as "brick wall" or "night sky".')
+      const lib = await loadLibrary()
+      const found = librarySearch(lib.items, query, kind)
+      const what = (query ? '"' + query + '"' : 'everything') + (kind ? ' (' + kind + ')' : '')
+      const text = found.length
+        ? 'Mirg Library matches for ' + what + ' (free, no tokens used; all CC0). Add one with library_add and its id:\n' + found.map(libraryLine).join('\n')
+        : 'Nothing in the Mirg Library matches ' + what + '. Try other or fewer words (such as "rock", "wood", "sky", "car"), or make it with make_picture, make_3d_model or make_sound, or in code.'
+      return { text, title: 'Searched the Mirg Library for ' + what.slice(0, 50) + ' · ' + found.length + (found.length === 1 ? ' match' : ' matches'), detail: found.map((i) => i.id + ' · ' + (i.name || '')).join('\n') || 'No matches.' }
+    }
+    case 'library_add':
+      return libraryAdd(input, progress)
     case 'copy_file': {
       const from = checkPath(input.from)
       const to = checkPath(input.to)
@@ -2173,6 +2585,8 @@ function toolLabel(name) {
       make_picture: 'Making a picture',
       make_sound: 'Making a sound',
       copy_file: 'Copying a file',
+      library_search: 'Searching the Mirg Library',
+      library_add: 'Adding from the Mirg Library',
       make_3d_model: 'Making a 3D model'
     }[name] || 'Working'
   )
@@ -2424,13 +2838,20 @@ function testingNote() {
 // The agent loop.
 
 /** What the agent is told about art: pictures for everyone, 3D models on Pro and Max. */
+const LIBRARY_ART =
+  'For realistic or detailed art, look in the Mirg Library first: library_search and library_add give you real-world HDRI skies and lighting, PBR textures, 3D models and sounds, CC0 and free (no tokens used), and library_add returns ready-to-use code. ' +
+  'Use make_picture, make_3d_model and make_sound only for what the library does not have (a particular character, a logo, a stylised look). ' +
+  'Give every realistic 3D scene an HDRI environment (scene.environment) with ACESFilmic tone mapping and MeshStandardMaterial, and add polish with the pmndrs "postprocessing" package or three/addons effects (bloom, SMAA, ambient occlusion). '
 const GAME_ART =
+  LIBRARY_ART +
   'Draw simple things in code (canvas shapes, SVG, 3D geometry and materials, particles). For art that matters to how the game looks (characters, enemies, items, backgrounds, tiles, a title screen), make_picture makes a real picture for about 3K of the user\'s tokens, at most ' + PICTURES_PER_MESSAGE + ' per message: give every picture in a game the same style words, use transparent_background for anything drawn over the scene, and set max_size to about the size it is shown at. ' +
   'Use pictures and models by plain relative paths from index.html, such as "assets/hero.webp" (not new URL(..., import.meta.url)); they work in the Game tab and once shared. ' +
   'You get each picture back to look at; make it again only if it is unusable. view_image looks at any picture in the project, including ones the user attached. ' +
   'On Pro and Max, make_3d_model turns one of those pictures into a real textured 3D model (.glb) for a Three.js game, after the user agrees to its cost; on the free plan, build 3D from simple shapes and say in one sentence that 3D models come with Pro. ' +
-  'For sound, make_sound makes a real sound effect (.mp3) from a description, at most ' + SOUNDS_PER_MESSAGE + ' per message, for the sounds that matter (jump, hit, coin, explosion); play it by its plain relative path such as "assets/jump.mp3". Make other sounds with the Web Audio API. Start audio on the first input.'
-const APP_ART = 'Use simple shapes, SVG icons and emoji. When a real picture clearly helps (a logo, a header picture), make_picture makes one for about 3K of the user\'s tokens; use it by a plain relative path such as "assets/logo.webp".'
+  'For sound, look in the library first; make_sound makes a real sound effect (.mp3) from a description, at most ' + SOUNDS_PER_MESSAGE + ' per message, for the sounds that matter (jump, hit, coin, explosion); play it by its plain relative path such as "assets/jump.mp3". Make other sounds with the Web Audio API. Start audio on the first input.'
+const APP_ART =
+  'Use simple shapes, SVG icons and emoji. When a real picture clearly helps (a logo, a header picture), make_picture makes one for about 3K of the user\'s tokens; use it by a plain relative path such as "assets/logo.webp". ' +
+  'For a sound, a texture or a 3D model, look in the Mirg Library first (library_search, then library_add: CC0 and free, no tokens used), and use make_sound only for what it does not have.'
 
 const SYSTEM = `You are the game-building agent in Mirg on the web: the user describes a game in this chat and you build it as a web game that runs in the Game tab next to the chat, in their browser. The user sees this chat, a Game tab where the game runs, and a Code tab with the files. You work with tools: you write the files, run the game, look at it, read its state and play it.
 
@@ -3316,6 +3737,7 @@ async function agent(text, files) {
   $('restored').hidden = true
   setRunning(true)
   picturesThisMessage = 0
+  libraryThisMessage = 0
   modelsThisMessage = 0
   soundsThisMessage = 0
   peek = false
@@ -3467,7 +3889,7 @@ async function agent(text, files) {
           })
           out = r.text
           image = r.image || null
-          Object.assign(item, { title: r.title, detail: r.detail, bad: Boolean(r.bad) }, r.asset ? { asset: r.asset } : {})
+          Object.assign(item, { title: r.title, detail: r.detail, bad: Boolean(r.bad) }, r.asset ? { asset: r.asset } : {}, r.thumb ? { thumb: r.thumb } : {})
           if (r.shot) keepShot(item, r.shot)
           if (r.changed) changed = true
           if (r.ran) changed = false
@@ -3793,6 +4215,14 @@ function draw(item) {
       audio.preload = 'none'
       audio.src = 'data:' + pic.type + ';base64,' + pic.data
       el.appendChild(audio)
+    } else if (item.thumb && /^https:\/\//.test(item.thumb)) {
+      // A Mirg Library model or sky: its preview picture, from the library.
+      const img = document.createElement('img')
+      img.className = 'made-picture library-thumb'
+      img.alt = 'Preview'
+      img.loading = 'lazy'
+      img.src = item.thumb
+      el.appendChild(img)
     }
     if (item.shot) {
       // What the agent saw: a screenshot of the game, or a picture it looked at.
@@ -4751,6 +5181,7 @@ function renderFiles(focus) {
     li.textContent = p
     li.title = p
     if (p === shownFile) li.className = 'on'
+    if (made[p] && made[p].library) li.classList.add('lib')
     li.onclick = () => {
       if (p === shownFile) return
       if (dirty && !confirm('Discard your unsaved changes to ' + shownFile + '?')) return
@@ -4765,7 +5196,7 @@ function renderFiles(focus) {
     $('source').value = pic
       ? isAttachment(shownFile)
         ? 'A file you attached (' + assetLabel(pic) + ').\nThe agent can copy it into the game; it is not shared with it from here.'
-        : 'A ' + assetLabel(pic).replace(/, /, ' (').replace(/$/, ')') + '.\nThe code uses it as "' + shownFile + '".'
+        : 'A ' + assetLabel(pic).replace(/, /, ' (').replace(/$/, ')') + '.\nThe code uses it as "' + shownFile + '".' + (pic.library ? '\nFrom the Mirg Library (' + pic.library + '), CC0: free to use, change and sell. It is listed in LICENSES.txt.' : '')
       : shownFile
         ? project.files[shownFile]
         : ''
@@ -4873,10 +5304,15 @@ function zip(files) {
   return new Blob([...parts, ...central, end], { type: 'application/zip' })
 }
 
+/** Everything in a download: the files, LICENSES.txt brought up to date, and the pictures, sounds, models and attachments. */
+function downloadFiles(p) {
+  return Object.assign({}, withLicenses(p.files), assetFiles(p, true))
+}
+
 $('download').onclick = () => {
   if (!project || !Object.keys(project.files).length) return alert('There are no files to download yet.')
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(zip(Object.assign({}, project.files, assetFiles(project, true))))
+  a.href = URL.createObjectURL(zip(downloadFiles(project)))
   a.download = (project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'game') + '.zip'
   document.body.appendChild(a)
   a.click()
@@ -6046,7 +6482,8 @@ $('share-form').onsubmit = async (e) => {
     const kind = kindOf(p)
     const permissions = kind === 'app' ? appPermissions(p.files) : []
     const info = JSON.stringify(kind === 'app' ? { title, madeWith: 'Mirg', kind, permissions } : { title, madeWith: 'Mirg' })
-    const bodies = Object.assign({}, p.files, assetFiles(p), { 'mirg-share.json': info })
+    // LICENSES.txt, when there is one, goes with it up to date (the code libraries the page loads now).
+    const bodies = Object.assign({}, p.files[LICENSES_FILE] !== undefined ? withLicenses(p.files) : p.files, assetFiles(p), { 'mirg-share.json': info })
     // The game's card on the games page.
     const picture = sharePicture || p.cover || titleCard(title)
     bodies['mirg-thumb.jpg'] = Uint8Array.from(atob(picture.split(',')[1]), (ch) => ch.charCodeAt(0))
@@ -6171,6 +6608,14 @@ window.__mirgCreate = {
   systemFor,
   putAsset,
   renderPickers,
+  downloadFiles,
+  licensesText,
+  librarySearch,
+  loadLibrary,
+  resetLibrary() {
+    libraryCatalog = null
+    libraryThisMessage = 0
+  },
   TOOLS,
   ADAPTERS,
   DEVICES,

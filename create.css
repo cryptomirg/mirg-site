@@ -1835,6 +1835,17 @@ select:not([multiple]) {
   background: repeating-conic-gradient(#2a2a2e 0% 25%, #1f1f23 0% 50%) 0 0 / 16px 16px;
 }
 
+/* A Mirg Library sky or model: its preview from the library (a sky's is wide). */
+.fold.tool .made-picture.library-thumb {
+  max-width: min(240px, calc(100% - 22px));
+  object-fit: cover;
+}
+
+/* Files from the Mirg Library in the Code tab: read-only, like the other pictures and sounds. */
+#files li.lib {
+  opacity: 0.75;
+}
+
 /* The agent asking before it spends a lot of tokens (a 3D model). */
 .msg.confirm-box .confirm-row {
   display: flex;

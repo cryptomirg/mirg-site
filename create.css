@@ -1913,3 +1913,347 @@ select:not([multiple]) {
     animation: none;
   }
 }
+
+/* ---------- playtesting, devices, console (as in the desktop app) ---------- */
+
+.tabs .rotate {
+  margin-right: 10px;
+  margin-left: -6px;
+}
+.tabs .rotate:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.tabs .rotate[aria-pressed='true'] {
+  color: var(--text);
+}
+
+/* Under a phone or tablet preview: which device it is. */
+.device-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+.game:not(.device) .device-caption {
+  display: none;
+}
+
+/* While the agent works: the game is covered, with the agent's latest look at it. */
+.building-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 10, 10, 0.9);
+  overflow: hidden;
+}
+.building-shot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.3;
+  filter: blur(1px);
+}
+.building-card {
+  position: relative;
+  max-width: 340px;
+  padding: 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.building-title {
+  font-weight: 600;
+}
+.building-card .fine {
+  margin: 0;
+}
+.spinner.big {
+  width: 26px;
+  height: 26px;
+  border-width: 3px;
+}
+
+/* The game's console, under the game. */
+.console {
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  flex: none;
+}
+.console-head {
+  display: flex;
+  align-items: center;
+  padding: 2px 10px;
+}
+.console-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+.console-toggle:hover {
+  color: var(--text);
+}
+.console-toggle .caret {
+  transition: transform 0.15s;
+}
+.console.open .console-toggle .caret {
+  transform: rotate(90deg);
+}
+.error-count {
+  background: var(--error);
+  color: #111;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 6px;
+  line-height: 16px;
+}
+.console-body {
+  max-height: 180px;
+  overflow: auto;
+  padding: 4px 10px 8px;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.console-empty {
+  color: var(--muted);
+}
+.log-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 1px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.log-line.warn {
+  color: #f2c94c;
+}
+.log-line.error {
+  color: var(--error);
+}
+
+/* What the agent saw (a screenshot) and sounds it made, under their lines in the chat. */
+.fold.tool .agent-shot {
+  display: block;
+  max-width: 260px;
+  max-height: 200px;
+  margin: 6px 0 2px 22px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.fold.tool .made-sound {
+  display: block;
+  height: 32px;
+  max-width: 260px;
+  margin: 6px 0 2px 22px;
+}
+.msg.confirm-box .always-allow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+/* Files waiting on the start page's box. */
+.prompt .pending:not([hidden]) {
+  padding-top: 4px;
+}
+.prompt {
+  position: relative;
+}
+.prompt.dropping {
+  border-color: var(--text);
+}
+
+/* The Share window's extras: phones, leaderboards, stop sharing. */
+.share-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+}
+.share-more-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.share-more-row .fine {
+  flex: 1;
+  min-width: 180px;
+  margin: 0;
+}
+.btn.danger,
+.btn.danger:hover {
+  color: var(--error);
+  border-color: currentColor;
+}
+
+/* On a phone-sized screen showing the chat, the game stays laid out, invisibly behind it, while the
+   agent works: a hidden frame does not draw, so the agent could not look at it or play it. */
+@media (max-width: 800px) {
+  .panes.agent-on[data-show='chat'] .view {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    z-index: -1;
+  }
+}
+
+/* A phone preview never spills over the console. */
+.game.device {
+  overflow: hidden;
+}
+.errors {
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs .rotate {
+    margin: 0 4px 0 -8px;
+    padding: 4px;
+  }
+  .errors {
+    margin-right: 6px;
+  }
+}
+/* Centred by position, so a preview taller than the tab is scaled down around its middle. */
+.game.device iframe {
+  position: absolute;
+  inset: auto;
+  left: 50%;
+  top: calc(50% - 10px);
+}
+
+/* "N files changed" under a message, and what it changed. */
+.meta .changed {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.meta .changed:hover {
+  color: var(--text);
+}
+.modal.diff-modal {
+  width: min(1100px, calc(100vw - 32px));
+  max-width: none;
+  height: min(760px, calc(100vh - 48px));
+  padding: 0;
+}
+.diff-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+.diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.diff-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.diff-wrap {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(160px, 240px) 1fr;
+}
+.diff-files {
+  border-right: 1px solid var(--border);
+  overflow: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.diff-files button {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-files button.on,
+.diff-files button:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.diff-status {
+  font: 700 11px ui-monospace, Menlo, monospace;
+}
+.diff-status.added {
+  color: var(--ok);
+}
+.diff-status.modified {
+  color: #f2c94c;
+}
+.diff-status.deleted {
+  color: var(--error);
+}
+.diff-body {
+  overflow: auto;
+  padding: 8px 0;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.diff-line {
+  white-space: pre;
+  padding: 0 12px;
+}
+.diff-line.add {
+  background: rgba(88, 214, 141, 0.12);
+  color: #b8f0cd;
+}
+.diff-line.del {
+  background: rgba(255, 122, 122, 0.12);
+  color: #ffc1c1;
+}
+.diff-line.gap {
+  color: var(--muted);
+}
+@media (max-width: 640px) {
+  .diff-wrap {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .diff-files {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    max-height: 120px;
+  }
+}

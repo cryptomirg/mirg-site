@@ -6,7 +6,8 @@
 const SUPABASE = 'https://dlnmbeqdtpyjkprkxfvt.supabase.co'
 const KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
 const API = SUPABASE + '/functions/v1/api'
-const MAX_ROUNDS = 30
+// Steps one message may take, as in the desktop app on a Mirg account: it is the user's plan being spent.
+const MAX_ROUNDS = 80
 const MAX_FILE_BYTES = 400_000
 const MAX_FILES = 60
 
@@ -796,12 +797,19 @@ function titleOf(files) {
 // path -> { type, data (base64), width, height }. They cost the user's tokens, so Restore keeps them.
 
 const IMAGE_MODEL = 'gpt-image-2.5-flare'
-const MAX_ASSETS = 40
+const MAX_ASSETS = 60
 const MAX_ASSET_TOTAL = 60 * 1024 * 1024
 const PICTURES_PER_MESSAGE = 4
 const MODELS_PER_MESSAGE = 2
+const SOUNDS_PER_MESSAGE = 4
 let picturesThisMessage = 0
 let modelsThisMessage = 0
+let soundsThisMessage = 0
+// Files the user attached to a message (anything that is not a picture or text), kept in the project
+// like the desktop app keeps them: the agent copies what the game needs into place. They are left out
+// of the running game and of what is shared, but are in the downloaded .zip.
+const ATTACH_DIR = '.mirg/attachments/'
+const isAttachment = (path) => path.startsWith(ATTACH_DIR)
 
 function assets(p) {
   p = p || project
@@ -809,7 +817,26 @@ function assets(p) {
   if (!p.assets) p.assets = {}
   return p.assets
 }
+/** The assets the game itself uses: everything but the user's attachments. */
+function gameAssets(p) {
+  const out = {}
+  for (const [path, a] of Object.entries(assets(p))) if (!isAttachment(path)) out[path] = a
+  return out
+}
 const assetSize = (a) => Math.floor((a.data.length * 3) / 4)
+/** What a binary file in the project is, in a few words, for the agent and the Code tab. */
+function assetKind(a) {
+  if (/^image\//.test(a.type)) return 'picture'
+  if (/^audio\//.test(a.type)) return 'sound'
+  if (/^model\//.test(a.type)) return '3D model'
+  return 'file'
+}
+function assetLabel(a) {
+  const k = assetKind(a)
+  if (k === 'picture' && a.width) return 'picture, ' + a.width + 'x' + a.height + ', ' + kb(assetSize(a))
+  if (k === 'sound' && a.seconds) return 'sound, ' + a.seconds + ' s, ' + kb(assetSize(a))
+  return k + ', ' + kb(assetSize(a))
+}
 
 function bytesOf(base64) {
   const bin = atob(base64)
@@ -824,19 +851,19 @@ function base64Of(bytes) {
   return btoa(bin)
 }
 
-/** Every picture and model as bytes, by path: for sharing and the download. */
-function assetFiles(p) {
+/** Every picture, sound and model as bytes, by path: for sharing (without the attachments) and the download (with them). */
+function assetFiles(p, withAttachments) {
   const out = {}
-  for (const [path, a] of Object.entries(assets(p))) out[path] = bytesOf(a.data)
+  for (const [path, a] of Object.entries(withAttachments ? assets(p) : gameAssets(p))) out[path] = bytesOf(a.data)
   return out
 }
 
 function putAsset(path, type, data, extra) {
   const all = assets()
-  if (project.files[path] !== undefined) throw new Error(path + ' is a text file. Save the picture under another name.')
-  if (!all[path] && Object.keys(all).length >= MAX_ASSETS) throw new Error('The project has ' + MAX_ASSETS + ' pictures and models, the most it can hold. Reuse them, or delete ones it does not use.')
+  if (project.files[path] !== undefined) throw new Error(path + ' is a text file. Save the ' + (/^audio\//.test(type) ? 'sound' : /^image\//.test(type) ? 'picture' : 'file') + ' under another name.')
+  if (!all[path] && Object.keys(all).length >= MAX_ASSETS) throw new Error('The project has ' + MAX_ASSETS + ' pictures, sounds, models and attached files, the most it can hold. Reuse them, or delete ones it does not use.')
   const others = Object.entries(all).reduce((n, [p, a]) => (p === path ? n : n + assetSize(a)), 0)
-  if (others + (data.length * 3) / 4 > MAX_ASSET_TOTAL) throw new Error('The pictures and models would take more than ' + MAX_ASSET_TOTAL / 1024 / 1024 + ' MB. Delete ones the project does not use.')
+  if (others + (data.length * 3) / 4 > MAX_ASSET_TOTAL) throw new Error('The pictures, sounds, models and attached files would take more than ' + MAX_ASSET_TOTAL / 1024 / 1024 + ' MB. Delete ones the project does not use.')
   all[path] = Object.assign({ type, data }, extra || {})
   fileChanged(path)
 }
@@ -871,6 +898,34 @@ async function pngDataUrl(a) {
   c.height = img.naturalHeight
   c.getContext('2d').drawImage(img, 0, 0)
   return c.toDataURL('image/png')
+}
+
+/**
+ * A picture as the model is shown it: as it is when it is already small enough, otherwise scaled
+ * down to `maxEdge` (PNG keeps a sprite's transparency; a big picture is much smaller as JPEG).
+ * Returns { mediaType, data, width, height, fullWidth, fullHeight }.
+ */
+async function imageForModel(type, data, maxEdge) {
+  const img = new Image()
+  img.src = 'data:' + type + ';base64,' + data
+  await img.decode()
+  const fullWidth = img.naturalWidth
+  const fullHeight = img.naturalHeight
+  const scale = Math.min(1, maxEdge / Math.max(fullWidth, fullHeight, 1))
+  if (scale === 1 && /^image\/(png|jpeg|webp|gif)$/.test(type) && data.length < 1_400_000) return { mediaType: type, data, width: fullWidth, height: fullHeight, fullWidth, fullHeight }
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(fullWidth * scale))
+  c.height = Math.max(1, Math.round(fullHeight * scale))
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height)
+  let url = c.toDataURL('image/png')
+  if (url.length > 600_000) {
+    const x = c.getContext('2d')
+    x.globalCompositeOperation = 'destination-over'
+    x.fillStyle = '#fff'
+    x.fillRect(0, 0, c.width, c.height)
+    url = c.toDataURL('image/jpeg', 0.85)
+  }
+  return { mediaType: url.slice(5, url.indexOf(';')), data: url.split(',')[1], width: c.width, height: c.height, fullWidth, fullHeight }
 }
 
 /** The account API, for a reply that is a file rather than JSON. */
@@ -915,12 +970,18 @@ async function waitModel(task, label, progress) {
 
 /** A yes or no from the user in the chat, before the agent spends a lot of their tokens. */
 const confirms = new Map()
-function askConfirm(text) {
-  const item = addItem({ kind: 'confirm', text })
+/** `always` names a setting the card's "Always allow" box turns on, so the question is not asked again. */
+function askConfirm(text, always) {
+  const item = addItem(Object.assign({ kind: 'confirm', text }, always ? { always } : {}))
   return new Promise((resolve) => {
-    const done = (yes) => {
+    const done = (yes, alwaysToo) => {
       if (item.answer !== undefined) return
       item.answer = yes
+      if (yes && alwaysToo && item.always) {
+        settings[item.always] = true
+        keepSettings()
+        item.alwaysSet = true
+      }
       confirms.delete(item)
       refresh(item)
       save()
@@ -1000,6 +1061,17 @@ function assetBoot() {
       enumerable: d.enumerable
     })
   })
+  // new Audio('assets/hit.mp3') sets its address without going through src, so it is wrapped too.
+  var Au = window.Audio
+  if (Au) {
+    var Audio2 = function Audio(s) {
+      var a = new Au()
+      if (s !== undefined) a.src = s
+      return a
+    }
+    Audio2.prototype = Au.prototype
+    window.Audio = Audio2
+  }
   var setAttr = Element.prototype.setAttribute
   Element.prototype.setAttribute = function (n, v) {
     if (/^(src|href)$/i.test(n)) {
@@ -1045,15 +1117,41 @@ addEventListener('error',function(e){if(e.target&&e.target!==window&&e.target.ta
 addEventListener('unhandledrejection',function(e){P({type:'log',level:'error',text:'Unhandled promise rejection: '+fmt(e.reason)})});
 var FILES=window.__mirgFiles||{};
 var of=window.fetch;window.fetch=function(u,o){try{var s=typeof u==='string'?u:(u&&u.url)||'';if(!/^[a-z]+:/i.test(s)){var p=s.replace(/^\\.?\\//,'').split(/[?#]/)[0];if(Object.prototype.hasOwnProperty.call(FILES,p)){var t=/\\.json$/.test(p)?'application/json':/\\.svg$/.test(p)?'image/svg+xml':'text/plain';return Promise.resolve(new Response(FILES[p],{status:200,headers:{'content-type':t}}))}}}catch(e){}return of.apply(this,arguments)};
-var CODES={' ':'Space',Space:'Space',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',ArrowUp:'ArrowUp',ArrowDown:'ArrowDown',Enter:'Enter',Escape:'Escape',Shift:'ShiftLeft',Control:'ControlLeft',Alt:'AltLeft',Tab:'Tab',Backspace:'Backspace'};
+var DEV=window.__mirgDevice||null;
+var CODES={' ':'Space',Space:'Space',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',ArrowUp:'ArrowUp',ArrowDown:'ArrowDown',Enter:'Enter',Escape:'Escape',Shift:'ShiftLeft',Control:'ControlLeft',Alt:'AltLeft',Meta:'MetaLeft',Tab:'Tab',Backspace:'Backspace'};
+var KEYCODES={' ':32,Enter:13,Escape:27,Tab:9,Backspace:8,Shift:16,Control:17,Alt:18,Meta:91,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40};
 function code(k){if(CODES[k])return CODES[k];if(/^[a-z]$/i.test(k))return 'Key'+k.toUpperCase();if(/^[0-9]$/.test(k))return 'Digit'+k;return k}
+function keyName(k){k=String(k);return k==='Space'||k==='Spacebar'?' ':k==='Esc'?'Escape':k==='Up'||k==='Down'||k==='Left'||k==='Right'?'Arrow'+k:k}
 function target(){var a=document.activeElement;return a&&a!==document.body&&a!==document.documentElement?a:(document.querySelector('canvas')||document.body)}
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
-async function act(a){
-if(a.wait){await sleep(Math.min(10000,a.wait));return}
-if(a.key){var k=a.key==='Space'?' ':a.key;var o={key:k,code:code(a.key),bubbles:true,cancelable:true,composed:true};var t=target();t.dispatchEvent(new KeyboardEvent('keydown',o));await sleep(Math.min(10000,a.ms||80));t.dispatchEvent(new KeyboardEvent('keyup',o));return}
-if(a.tap){var x=a.tap[0],y=a.tap[1];var el=document.elementFromPoint(x,y)||document.body;var b={clientX:x,clientY:y,bubbles:true,cancelable:true,composed:true,pointerId:1,isPrimary:true,pointerType:'mouse',button:0,buttons:1};
-el.dispatchEvent(new PointerEvent('pointerdown',b));el.dispatchEvent(new MouseEvent('mousedown',b));await sleep(Math.min(10000,a.ms||60));b.buttons=0;el.dispatchEvent(new PointerEvent('pointerup',b));el.dispatchEvent(new MouseEvent('mouseup',b));el.dispatchEvent(new MouseEvent('click',b))}}
+function key(type,k){var name=keyName(k);var c=KEYCODES[name]||(name.length===1?name.toUpperCase().charCodeAt(0):0);var ev=new KeyboardEvent(type,{key:name,code:code(k==='Space'?'Space':name),bubbles:true,cancelable:true,composed:true});try{Object.defineProperty(ev,'keyCode',{get:function(){return c}});Object.defineProperty(ev,'which',{get:function(){return c}})}catch(e){}target().dispatchEvent(ev)}
+function at(x,y){return document.elementFromPoint(x,y)||document.body}
+function pt(type,el,x,y,kind,buttons){var move=/move/.test(type);var o={clientX:x,clientY:y,screenX:x,screenY:y,bubbles:true,cancelable:true,composed:true,view:window,pointerId:kind==='touch'?2:1,isPrimary:true,pointerType:kind,button:move&&type.indexOf('pointer')===0?-1:0,buttons:buttons,width:1,height:1,pressure:buttons?0.5:0};var ev=type.indexOf('pointer')===0?new PointerEvent(type,o):new MouseEvent(type,o);el.dispatchEvent(ev);return ev}
+function tev(type,el,x,y,end){var t;var init={identifier:7,target:el,clientX:x,clientY:y,pageX:x+scrollX,pageY:y+scrollY,screenX:x,screenY:y,radiusX:1,radiusY:1,force:1};try{t=new Touch(init)}catch(e){t=init}var list=end?[]:[t];var ev;try{ev=new TouchEvent(type,{bubbles:true,cancelable:true,composed:true,view:window,touches:list,targetTouches:list,changedTouches:[t]})}catch(e){ev=new Event(type,{bubbles:true,cancelable:true,composed:true});try{Object.defineProperty(ev,'touches',{value:list});Object.defineProperty(ev,'targetTouches',{value:list});Object.defineProperty(ev,'changedTouches',{value:[t]})}catch(e2){}}el.dispatchEvent(ev);return ev}
+function focusOn(el){try{if(el&&el.focus&&/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))el.focus()}catch(e){}}
+async function click(x,y,hold){var el=at(x,y);pt('pointerdown',el,x,y,'mouse',1);pt('mousedown',el,x,y,'mouse',1);focusOn(el);await sleep(hold);pt('pointerup',el,x,y,'mouse',0);pt('mouseup',el,x,y,'mouse',0);pt('click',el,x,y,'mouse',0)}
+async function tap(x,y,hold){if(!(DEV&&DEV.touch))return click(x,y,hold);var el=at(x,y);pt('pointerdown',el,x,y,'touch',1);var s=tev('touchstart',el,x,y);await sleep(hold);pt('pointerup',el,x,y,'touch',0);var e=tev('touchend',el,x,y,true);if(!s.defaultPrevented&&!e.defaultPrevented){pt('mousedown',el,x,y,'mouse',1);focusOn(el);pt('mouseup',el,x,y,'mouse',0);pt('click',el,x,y,'mouse',0)}}
+async function swipe(x0,y0,x1,y1,ms){var touch=DEV&&DEV.touch,kind=touch?'touch':'mouse',el=at(x0,y0),n=Math.max(4,Math.round(ms/16));pt('pointerdown',el,x0,y0,kind,1);if(touch)tev('touchstart',el,x0,y0);else pt('mousedown',el,x0,y0,kind,1);
+for(var i=1;i<=n;i++){await sleep(ms/n);var x=x0+(x1-x0)*i/n,y=y0+(y1-y0)*i/n;pt('pointermove',touch?el:at(x,y),x,y,kind,1);if(touch)tev('touchmove',el,x,y);else pt('mousemove',at(x,y),x,y,kind,1)}
+pt('pointerup',touch?el:at(x1,y1),x1,y1,kind,0);if(touch)tev('touchend',el,x1,y1,true);else pt('mouseup',at(x1,y1),x1,y1,kind,0)}
+async function act(a){var t=a.type;if(!t)t=a.wait?'wait':a.key?'press':a.tap?'tap':'';
+var hold=Math.min(10000,a.hold_ms!=null?a.hold_ms:!a.type&&a.ms!=null?a.ms:60);var x=a.tap?a.tap[0]:a.x,y=a.tap?a.tap[1]:a.y;
+if(t==='wait')return sleep(Math.min(10000,a.ms!=null?a.ms:a.wait||0));
+if(t==='press'){key('keydown',a.key);await sleep(hold);key('keyup',a.key);return}
+if(t==='key_down'||t==='key_up')return key(t==='key_down'?'keydown':'keyup',a.key);
+if(t==='tap')return tap(x,y,hold);
+if(t==='click')return click(x,y,60);
+if(t==='mouse_move'){var el=at(x,y);pt('pointermove',el,x,y,'mouse',0);pt('mousemove',el,x,y,'mouse',0);return}
+if(t==='swipe')return swipe(x,y,a.to_x,a.to_y,Math.min(10000,a.ms||250));
+throw new Error('Unknown input type '+t)}
+// A phone or tablet preview: the page sees a touch device (its user agent, touch support, a coarse
+// pointer), and the mouse in the preview acts as a finger, as in the desktop app.
+if(DEV&&DEV.touch){try{var N=navigator;var def=function(k,v){try{Object.defineProperty(N,k,{get:function(){return v},configurable:true})}catch(e){}};
+if(DEV.ua){def('userAgent',DEV.ua);def('appVersion',DEV.ua.replace(/^Mozilla\\//,''))}def('platform',DEV.os==='ios'?'iPhone':'Linux armv8l');def('maxTouchPoints',5);if(DEV.os==='ios'){def('vendor','Apple Computer, Inc.');def('userAgentData',undefined)}
+if(!('ontouchstart' in window))window.ontouchstart=null;if(!('ontouchstart' in document))document.ontouchstart=null;
+var MM=window.matchMedia;if(MM)window.matchMedia=function(q){var m=/^\\s*\\(\\s*(any-)?(pointer|hover)\\s*:\\s*([a-z]+)\\s*\\)\\s*$/i.exec(String(q));if(!m)return MM.apply(window,arguments);var yes=m[2].toLowerCase()==='pointer'?m[3].toLowerCase()==='coarse':m[3].toLowerCase()==='none';return{matches:yes,media:String(q),onchange:null,addListener:function(){},removeListener:function(){},addEventListener:function(){},removeEventListener:function(){},dispatchEvent:function(){return false}}};
+var TD=null;var fwd=function(type){return function(e){if(!e.isTrusted||e.button>0)return;if(type!=='touchstart'&&!TD)return;var el=type==='touchstart'?e.target||document.body:TD;if(type==='touchstart')TD=el;var ev=tev(type,el,e.clientX,e.clientY,type==='touchend');if(type==='touchend')TD=null;if(ev.defaultPrevented){e.preventDefault();e.stopImmediatePropagation()}}};
+addEventListener('mousedown',fwd('touchstart'),true);addEventListener('mousemove',fwd('touchmove'),true);addEventListener('mouseup',fwd('touchend'),true)}catch(e){}}
 var MUTED=!!window.__mirgMuted,GAINS=[],MEDIA=[];
 try{var AC=window.BaseAudioContext||window.AudioContext||window.webkitAudioContext;var DD=AC&&Object.getOwnPropertyDescriptor(AC.prototype,'destination');if(DD&&DD.get){var GW=new WeakMap();Object.defineProperty(AC.prototype,'destination',{configurable:true,get:function(){var real=DD.get.call(this);if(window.OfflineAudioContext&&this instanceof OfflineAudioContext)return real;var g=GW.get(this);if(!g){g=this.createGain();g.gain.value=MUTED?0:1;g.connect(real);GW.set(this,g);GAINS.push(g)}return g}})}}catch(e){}
 try{var PLAY=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){if(MEDIA.indexOf(this)<0)MEDIA.push(this);if(MUTED)this.muted=true;return PLAY.apply(this,arguments)}}catch(e){}
@@ -1066,8 +1164,9 @@ try{var gc=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.ge
 // A picture of the game as the player sees it: the whole page, with each canvas drawn in its place
 // (page elements such as menus, text and buttons included). If the browser will not allow that,
 // the biggest canvas alone.
-function canvasShot(c){var w=Math.min(800,c.width),h=Math.round(c.height*w/c.width);var out=document.createElement('canvas');out.width=w;out.height=h;var x=out.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,w,h);x.drawImage(c,0,0,w,h);return out.toDataURL('image/jpeg',0.82)}
-function pageShot(){return new Promise(function(done){try{
+var MAP=null;
+function canvasShot(c,max){var w=Math.min(max||800,c.width),h=Math.round(c.height*w/c.width);var out=document.createElement('canvas');out.width=w;out.height=h;var x=out.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,w,h);x.drawImage(c,0,0,w,h);var r=c.getBoundingClientRect();MAP={ox:r.left,oy:r.top,sx:r.width/w,sy:r.height/h,w:w,h:h};return out.toDataURL('image/jpeg',0.82)}
+function pageShot(max){return new Promise(function(done){try{
 var W=innerWidth,H=innerHeight;if(W<40||H<40)return done(null);
 var LAYOUT=['position','top','left','right','bottom','width','height','display','z-index','transform','transform-origin','margin','opacity','object-fit','border-radius'];
 var clone=document.documentElement.cloneNode(true);
@@ -1085,15 +1184,15 @@ clone.style.width=W+'px';clone.style.height=H+'px';clone.style.overflow='hidden'
 var xml=new XMLSerializer().serializeToString(clone);
 var svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'"><foreignObject x="0" y="0" width="100%" height="100%">'+xml+'</foreignObject></svg>';
 var pic=new Image(),t=setTimeout(function(){done(null)},2500);
-pic.onload=function(){clearTimeout(t);try{var w=Math.min(800,W),h=Math.round(H*w/W);var out=document.createElement('canvas');out.width=w;out.height=h;var x=out.getContext('2d');
+pic.onload=function(){clearTimeout(t);try{var w=Math.min(max||800,W),h=Math.round(H*w/W);MAP={ox:0,oy:0,sx:W/w,sy:H/h,w:w,h:h};var out=document.createElement('canvas');out.width=w;out.height=h;var x=out.getContext('2d');
 var bg=getComputedStyle(document.body).backgroundColor;x.fillStyle=bg&&bg!=='rgba(0, 0, 0, 0)'?bg:(getComputedStyle(document.documentElement).backgroundColor||'#fff');if(x.fillStyle==='rgba(0, 0, 0, 0)')x.fillStyle='#fff';x.fillRect(0,0,w,h);
 x.drawImage(pic,0,0,w,h);done(out.toDataURL('image/jpeg',0.82))}catch(e){done(null)}};
 pic.onerror=function(){clearTimeout(t);done(null)};
 pic.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)}catch(e){done(null)}})}
 addEventListener('message',async function(e){if(e.source!==parent)return;var m=e.data||{};if(m.type!=='snapshot')return;var url=null;
-try{url=await pageShot()}catch(err){url=null}
-if(!url){try{var cs=[].slice.call(document.querySelectorAll('canvas')).filter(function(c){var r=c.getBoundingClientRect();return c.width*c.height>0&&r.width>40&&r.height>40}).sort(function(a,b){return b.width*b.height-a.width*a.height});if(cs[0])url=canvasShot(cs[0])}catch(err){url=null}}
-P({type:'snapshotResult',id:m.id,ok:true,value:url})});
+var max=Math.min(1600,Number(m.max)||800);MAP=null;try{url=await pageShot(max)}catch(err){url=null}
+if(!url){try{var cs=[].slice.call(document.querySelectorAll('canvas')).filter(function(c){var r=c.getBoundingClientRect();return c.width*c.height>0&&r.width>40&&r.height>40}).sort(function(a,b){return b.width*b.height-a.width*a.height});if(cs[0])url=canvasShot(cs[0],max)}catch(err){url=null}}
+P({type:'snapshotResult',id:m.id,ok:true,value:url,map:url?MAP:null,W:innerWidth,H:innerHeight})});
 addEventListener('load',function(){P({type:'loaded'})});
 })();`
 
@@ -1181,17 +1280,38 @@ function bundle(files, made) {
     if (isLocal(img.getAttribute('src')) && /\.svg$/i.test(p) && files[p] !== undefined) img.setAttribute('src', 'data:image/svg+xml;base64,' + b64(files[p]))
     else if (isLocal(img.getAttribute('src')) && made[p]) img.setAttribute('src', asData(p))
   }
+  // Sounds and videos named in the page itself (<audio src>, <source src>); code reaches them through assetBoot.
+  for (const el of [...doc.querySelectorAll('audio[src], video[src], source[src]')]) {
+    const src = el.getAttribute('src')
+    const p = isLocal(src) && resolvePath('index.html', src)
+    if (p && made[p]) el.setAttribute('src', asData(p))
+  }
   const served = {}
   for (const [p, a] of Object.entries(made)) served[p] = { t: a.type, d: a.data }
   const boot = doc.createElement('script')
   boot.textContent =
-    'window.__mirgFiles=' + JSON.stringify(data).replace(/</g, '\\u003c') + ';window.__mirgAssets=' + JSON.stringify(served) + ';window.__mirgMuted=' + (gameMuted ? 'true' : 'false') + ';\n' + BOOT + '\n;(' + assetBoot.toString() + ')();'
+    'window.__mirgFiles=' +
+    JSON.stringify(data).replace(/</g, '\\u003c') +
+    ';window.__mirgAssets=' +
+    JSON.stringify(served) +
+    ';window.__mirgMuted=' +
+    (gameMuted ? 'true' : 'false') +
+    ';window.__mirgDevice=' +
+    JSON.stringify(deviceInfo()) +
+    ';\n' +
+    BOOT +
+    '\n;(' +
+    assetBoot.toString() +
+    ')();'
   doc.head.insertBefore(boot, doc.head.firstChild)
   return '<!doctype html>\n' + doc.documentElement.outerHTML
 }
 
 let frame = null
 let logs = []
+// Every console line gets a number, so the agent is told about new warnings and errors once.
+let logSeq = 0
+let logCursor = 0
 let loaded = null
 const pending = new Map()
 
@@ -1217,6 +1337,7 @@ let appHost = null
 function runGame() {
   logs = []
   renderErrors()
+  renderConsole()
   $('game-empty').hidden = true
   if (frame) frame.remove()
   if (!project || !project.files['index.html']) {
@@ -1226,6 +1347,7 @@ function runGame() {
     return Promise.resolve(false)
   }
   frame = document.createElement('iframe')
+  frame.dataset.device = JSON.stringify(deviceInfo())
   if (appHost) appHost.detach()
   appHost = null
   // With apps on, the preview runs on Mirg's separate address for shared creations (play.mirg.ai),
@@ -1246,7 +1368,7 @@ function runGame() {
   }
   let html
   try {
-    html = bundle(project.files, assets())
+    html = bundle(project.files, gameAssets())
   } catch (e) {
     // Nothing of the game can run, so there is nothing to wait for.
     logs.push({ level: 'error', text: e.message })
@@ -1279,6 +1401,7 @@ function runGame() {
   $('game-wrap').appendChild(frame)
   fitDevice()
   renderErrors()
+  renderCover()
   return loaded
 }
 /** Where the preview runs with apps on: Mirg's address for shared creations (a local test may set its own). */
@@ -1290,9 +1413,10 @@ window.addEventListener('message', (e) => {
   // The app toolkit's requests are answered by apphost.js.
   if (!m || !m.mirg || m.mirg === 'app') return
   if (m.type === 'log') {
-    logs.push({ level: m.level, text: String(m.text).slice(0, 4000) })
+    logs.push({ level: m.level, text: String(m.text).slice(0, 4000), n: ++logSeq })
     if (logs.length > 300) logs.splice(0, logs.length - 300)
     if (m.level === 'error') renderErrors()
+    renderConsole()
   } else if (m.type === 'loaded') {
     const f = pending.get('load')
     pending.delete('load')
@@ -1309,6 +1433,116 @@ function renderErrors() {
   $('errors').hidden = n === 0
   $('errors').textContent = (n === 1 ? '1 error' : n + ' errors') + ' · Fix'
   if (n) autoFixSoon()
+}
+
+// The console under the game, as in the app: what the game printed, its error count, and Clear.
+// Folded away until opened; whether it is open is remembered in this browser.
+let consoleOpen = store.get('mirg-web-console') === '1'
+let consoleDrawn = false
+function renderConsole() {
+  if (consoleDrawn) return
+  consoleDrawn = true
+  requestAnimationFrame(() => {
+    consoleDrawn = false
+    const errors = logs.filter((l) => l.level === 'error').length
+    const count = $('console-errors')
+    count.hidden = errors === 0
+    count.textContent = String(errors)
+    $('console-toggle').setAttribute('aria-expanded', String(consoleOpen))
+    $('console').classList.toggle('open', consoleOpen)
+    $('console-clear').hidden = !consoleOpen || !logs.length
+    const body = $('console-body')
+    body.hidden = !consoleOpen
+    if (!consoleOpen) return
+    const stuck = body.scrollHeight - body.scrollTop - body.clientHeight < 30
+    body.textContent = ''
+    if (!logs.length) {
+      const empty = document.createElement('div')
+      empty.className = 'console-empty'
+      empty.textContent = 'What the game prints and its errors appear here.'
+      body.appendChild(empty)
+    }
+    for (const l of logs) {
+      const row = document.createElement('div')
+      row.className = 'log-line ' + l.level
+      row.textContent = l.text
+      body.appendChild(row)
+    }
+    if (stuck) body.scrollTop = body.scrollHeight
+  })
+}
+$('console-toggle').onclick = () => {
+  consoleOpen = !consoleOpen
+  store.set('mirg-web-console', consoleOpen ? '1' : null)
+  renderConsole()
+  requestAnimationFrame(() => {
+    $('console-body').scrollTop = $('console-body').scrollHeight
+    fitDevice()
+  })
+}
+$('console-clear').onclick = () => {
+  logs = []
+  renderErrors()
+  renderConsole()
+}
+
+// While the agent works, the game is covered, as in the app: it keeps restarting and playtesting
+// underneath, which looks broken to anyone watching. The cover shows the agent's latest look at it;
+// "Watch anyway" lifts it until the next message.
+let peek = false
+function latestShot() {
+  if (!project) return null
+  const items = chat().items
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].kind === 'user') return null
+    if (items[i].kind === 'tool' && items[i].shot) return items[i].shot
+  }
+  return null
+}
+function renderCover() {
+  const on = Boolean(running && frame && !peek)
+  $('building-cover').hidden = !on
+  if (!on) return
+  const any = appsOn() || (project && project.kind === 'app')
+  $('building-title').textContent = any ? 'The agent is building and testing it' : 'The agent is building and testing your game'
+  $('building-note').textContent = any ? 'It will appear here, ready to try, when the agent is done.' : 'It will appear here, ready to play, when the agent is done.'
+  const shot = latestShot()
+  $('building-shot').hidden = !shot
+  if (shot && $('building-shot').getAttribute('src') !== shot) $('building-shot').src = shot
+}
+$('watch-anyway').onclick = () => {
+  peek = true
+  renderCover()
+}
+
+/**
+ * The game has to be on screen for the agent to look at it or play it: a hidden frame does not draw.
+ * The Game tab is brought up (as run_game does), and on a phone-sized screen showing the chat the
+ * game is laid out invisibly behind it while the agent works (see .panes.agent-on in create.css).
+ */
+async function showGameForAgent() {
+  if ($('game-wrap').hidden) showTab('game')
+  await new Promise((r) => requestAnimationFrame(() => r()))
+}
+
+/** New console warnings and errors since the agent was last told, for the end of a tool's answer. */
+function recentErrors() {
+  const fresh = logs.filter((l) => l.n > logCursor && l.level !== 'log')
+  logCursor = logSeq
+  return fresh.length ? '\n\nNew console warnings/errors:\n' + clip(fresh.slice(-30).map((l) => '[' + l.level + '] ' + l.text).join('\n'), 6000) : '\n\nNo new console errors.'
+}
+
+/** Where the last screenshot's pixels are in the game page, so input can use the screenshot's coordinates. */
+let shotMap = null
+async function gameShot() {
+  if (!frame) throw new Error('The game is not running. Call run_game first.')
+  await showGameForAgent()
+  const reply = await ask({ type: 'snapshot', max: 1024 }, 8000)
+  if (!reply.ok) throw new Error(reply.value)
+  const url = reply.value
+  if (!url) throw new Error('Could not take a picture of the game: the page is empty or still loading. Check game_logs, or run_game again.')
+  shotMap = reply.map || null
+  return { url, data: url.split(',')[1], width: (reply.map && reply.map.w) || reply.W, height: (reply.map && reply.map.h) || reply.H }
 }
 
 // Errors while you play: when the game shows console errors and Mirg is not working on it, Mirg is
@@ -1407,12 +1641,12 @@ const TOOLS = [
   },
   {
     name: 'write_file',
-    description: 'Create a file or replace its whole content. Use for new files and full rewrites; prefer edit_file for small changes. For a file longer than about 250 lines, write the first part here and add the rest with append_file.',
+    description: 'Create a file or replace its whole content. Use for new files and full rewrites; prefer edit_file for small changes. For a file longer than about 300 lines, write the first part here and add the rest with append_file.',
     input_schema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] }
   },
   {
     name: 'append_file',
-    description: 'Add text to the end of a file, creating it if needed. Use it to write a long file in parts of up to about 250 lines each, one part per reply.',
+    description: 'Add text to the end of a file, creating it if needed. Use it to write a long file in parts of up to about 300 lines each, one part per reply.',
     input_schema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] }
   },
   {
@@ -1431,7 +1665,7 @@ const TOOLS = [
       'Create a picture with an AI image model and save it in the project: sprites, characters, items, tiles, textures, backgrounds, icons, a title screen. ' +
       'Each picture uses about 3K of the user\'s tokens and one message can make at most 4, so make what the game needs, not variations. ' +
       'Write a specific prompt: subject, art style (pixel art, flat vector, hand-painted…), view (side view, top-down, isometric), palette, and "single centred subject" for sprites. ' +
-      'Repeat the same style words for every picture in one game so they match. You cannot see the result: place it where it belongs and let the user judge it. ' +
+      'Repeat the same style words for every picture in one game so they match. You get the picture back to look at: if it is unusable, make it again with a better prompt; otherwise place it where it belongs. ' +
       'It is saved as .webp (or .png); use the path this returns, as a plain relative path such as "assets/hero.webp".',
     input_schema: {
       type: 'object',
@@ -1469,7 +1703,101 @@ const TOOLS = [
     description: 'Restart the game in the Game tab from the current files and report what it printed: errors, warnings and logs from loading and its first two seconds.',
     input_schema: { type: 'object', properties: {} }
   },
-  { name: 'game_logs', description: 'The console output of the running game since it last started.', input_schema: { type: 'object', properties: {} } }
+  { name: 'game_logs', description: 'The console output of the running game since it last started.', input_schema: { type: 'object', properties: {} } },
+  {
+    name: 'game_screenshot',
+    description: 'Look at the running game: returns a picture of the Game tab as the player sees it, and any new console warnings or errors. Coordinates for game_input are in the pixels of this picture.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'game_input',
+    description:
+      'Playtest the game in the Game tab by sending a timed sequence of keyboard, mouse and touch input, then get a picture of the result. ' +
+      'For touch games use tap (one finger down and up; hold_ms for a long press) and swipe (drag a finger from x,y to to_x,to_y). ' +
+      'Keys use DOM names: "ArrowLeft", "ArrowUp", "Space", "Enter", "Escape", "Shift", or a single character like "w". ' +
+      'Use press with hold_ms to hold a key (e.g. walk right for 800ms), or key_down / wait / key_up to combine keys. ' +
+      'Click, tap and swipe coordinates are in the pixels of the most recent game_screenshot. The whole sequence is capped at 30 seconds.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        actions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 60,
+          description: 'Steps to perform in order.',
+          items: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['press', 'key_down', 'key_up', 'click', 'mouse_move', 'tap', 'swipe', 'wait'] },
+              key: { type: 'string', description: 'For press, key_down, key_up.' },
+              hold_ms: { type: 'number', description: 'For press and tap: how long to hold. Default about 60.' },
+              x: { type: 'number', description: 'For click, mouse_move, tap, and the start of a swipe.' },
+              y: { type: 'number', description: 'For click, mouse_move, tap, and the start of a swipe.' },
+              to_x: { type: 'number', description: 'For swipe: where the finger ends up.' },
+              to_y: { type: 'number', description: 'For swipe: where the finger ends up.' },
+              ms: { type: 'number', description: 'For wait: how long. For swipe: how long the movement takes (default 250).' }
+            },
+            required: ['type']
+          }
+        }
+      },
+      required: ['actions']
+    }
+  },
+  {
+    name: 'game_eval',
+    description:
+      'Evaluate JavaScript inside the running game page and return the result as JSON. Use it to read game state precisely (positions, score, entity counts, e.g. "window.__game.player.x") when verifying behaviour, or to set up a test situation.',
+    input_schema: {
+      type: 'object',
+      properties: { code: { type: 'string', description: 'An expression or statements; the value of the last expression is returned and promises are awaited. `await` is allowed: with several statements, end with an explicit `return`.' } },
+      required: ['code']
+    }
+  },
+  {
+    name: 'game_device',
+    description:
+      'Choose what the Game tab previews the game as: the computer (fills the tab, mouse and keyboard) or a phone or tablet (its screen size, touch events instead of mouse events, a mobile user agent). ' +
+      'Use a phone preview when the game is meant for phones, then check the layout with game_screenshot and play it with tap and swipe. The game restarts when this changes.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        device: { type: 'string', enum: ['desktop', 'iphone', 'iphone-se', 'pixel', 'ipad'], description: 'desktop: the computer; iphone: iPhone 16; iphone-se: iPhone SE; pixel: Pixel 9; ipad: iPad.' },
+        landscape: { type: 'boolean', description: 'Hold the device sideways. Default false (portrait).' }
+      },
+      required: ['device']
+    }
+  },
+  {
+    name: 'view_image',
+    description:
+      'Look at a picture in the project (a sprite, texture, background, an SVG, or a picture the user attached). Use it to check art before wiring it into the game, or to find where things are in a sprite sheet. Returns the picture, scaled down if large, and its real size in pixels.',
+    input_schema: { type: 'object', properties: { path: { type: 'string', description: 'The picture\'s path in the project, e.g. "assets/hero.webp".' } }, required: ['path'] }
+  },
+  {
+    name: 'make_sound',
+    description:
+      'Create a sound effect with an AI audio model and save it as an .mp3 in the project. It uses some of the user\'s tokens and one message can make at most ' +
+      SOUNDS_PER_MESSAGE +
+      ', so make the sounds that matter (a jump, a hit, a coin, an explosion), not variations. ' +
+      'Describe the sound itself ("short retro coin pickup blip", "heavy stone door grinding open") and set seconds for anything timing-sensitive; use loop for ambience and engines. ' +
+      'You cannot hear the result: say what you made so the user can listen. Play it by its plain relative path, e.g. new Audio("assets/jump.mp3"), or fetch it and decode it with the Web Audio API.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'What the sound is.' },
+        path: { type: 'string', description: 'Where to save it, without an extension, e.g. "assets/jump".' },
+        seconds: { type: 'number', description: 'Length, 0.5 to 22 seconds. Leave it out to let the model decide.' },
+        loop: { type: 'boolean', description: 'Make it loop seamlessly (ambience, engines). Default false.' }
+      },
+      required: ['prompt', 'path']
+    }
+  },
+  {
+    name: 'copy_file',
+    description: 'Copy a file in the project to a new path: a text file, picture, sound or model. Use it to bring a file the user attached (in .mirg/attachments/) into the game, such as into assets/.',
+    input_schema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] }
+  }
 ]
 
 function checkPath(p) {
@@ -1493,7 +1821,7 @@ async function runTool(name, input, progress) {
   const files = project.files
   const made = assets()
   const isAsset = (path) => made[path] !== undefined
-  const notText = (path) => new Error(path + ' is a ' + (/^image\//.test(made[path].type) ? 'picture' : '3D model') + ', not a text file. Use it by its path, or make a new one.')
+  const notText = (path) => new Error(path + ' is a ' + assetKind(made[path]) + ', not a text file. Use it by its path, or make a new one.')
   switch (name) {
     case 'list_files': {
       const list = Object.keys(files).sort()
@@ -1502,7 +1830,7 @@ async function runTool(name, input, progress) {
         list.length || pics.length
           ? list
               .map((p) => p + ' (' + files[p].split('\n').length + ' lines)')
-              .concat(pics.map((p) => p + ' (' + (made[p].width ? 'picture, ' + made[p].width + 'x' + made[p].height + ', ' : '3D model, ') + kb(assetSize(made[p])) + ')'))
+              .concat(pics.map((p) => p + ' (' + assetLabel(made[p]) + (isAttachment(p) ? ', attached by the user' : '') + ')'))
               .join('\n')
           : 'The project is empty.'
       return { text, title: 'Listed the files', detail: text }
@@ -1598,10 +1926,12 @@ async function runTool(name, input, progress) {
       const ok = await runGame()
       await sleep(2000)
       const errors = logs.filter((l) => l.level === 'error').length
+      logCursor = logSeq
       const text = (ok ? 'The game loaded.' : 'The page did not finish loading within 8 seconds.') + '\n' + logText(logs, 60)
       return { text, title: 'Ran it: ' + (errors ? errors + (errors === 1 ? ' error' : ' errors') : 'no errors'), detail: logText(logs, 60), bad: errors > 0, ran: true }
     }
     case 'game_logs': {
+      logCursor = logSeq
       const text = logText(logs, 120)
       return { text, title: 'Read the console', detail: text }
     }
@@ -1627,8 +1957,10 @@ async function runTool(name, input, progress) {
       const path = base + '.' + pic.ext
       for (const other of ['png', 'webp']) if (other !== pic.ext) delete assets()[base + '.' + other]
       putAsset(path, pic.type, pic.data, { width: pic.width, height: pic.height })
-      const text = 'Saved ' + path + ' (' + pic.width + 'x' + pic.height + ', ' + kb(assetSize(assets()[path])) + ')' + (input.transparent_background ? ' with a transparent background' : '') + '. Use it by that path.'
-      return { text, title: 'Made a picture: ' + path, detail: prompt, asset: path, changed: true }
+      const text = 'Saved ' + path + ' (' + pic.width + 'x' + pic.height + ', ' + kb(assetSize(assets()[path])) + ')' + (input.transparent_background ? ' with a transparent background' : '') + '. Use it by that path. Here it is.'
+      // The agent sees what it made, as in the app, so it can make it again if it is unusable.
+      const seen = await imageForModel(pic.type, pic.data, 768).catch(() => null)
+      return { text, title: 'Made a picture: ' + path, detail: prompt, asset: path, changed: true, image: seen ? { mediaType: seen.mediaType, data: seen.data } : undefined }
     }
     case 'make_3d_model': {
       if (!me || me.plan === 'free')
@@ -1642,7 +1974,7 @@ async function runTool(name, input, progress) {
       const price = await call('POST', '/model/quote', {})
       const cost = price.model + (kind === 'character' ? price.rig : 0)
       const what = kind === 'character' ? 'a 3D character with a skeleton and walk and run animations' : 'a 3D model'
-      const yes = await askConfirm('Turn ' + image + ' into ' + what + '? About ' + fmtTokens(mirgTokens(cost)) + ' tokens from your plan, used only if it works. It takes a few minutes.')
+      const yes = settings.modelAlways || (await askConfirm('Turn ' + image + ' into ' + what + '? About ' + fmtTokens(mirgTokens(cost)) + ' tokens from your plan, used only if it works. It takes a few minutes.', 'modelAlways'))
       if (!yes) return { text: 'The user chose not to make this 3D model. Ask what they would like instead, or build it from simple 3D shapes in code.', title: '3D model: not made' }
       modelsThisMessage++
       const { task } = await call('POST', '/model/start', { image: await pngDataUrl(pic), kind, format: 'glb' })
@@ -1668,6 +2000,145 @@ async function runTool(name, input, progress) {
         changed: true
       }
     }
+    case 'game_screenshot': {
+      const shot = await gameShot()
+      const text = 'Screenshot of the game (' + shot.width + 'x' + shot.height + '). ' + describeDevice() + '.' + recentErrors()
+      return { text, title: 'Looked at the game', image: { mediaType: 'image/jpeg', data: shot.data }, shot: shot.url }
+    }
+    case 'game_input': {
+      if (!frame) throw new Error('The game is not running. Call run_game first.')
+      const steps = Array.isArray(input.actions) ? input.actions : []
+      if (!steps.length) throw new Error('actions is empty: give at least one step.')
+      if (steps.length > 60) throw new Error('Send at most 60 steps at a time.')
+      const map = shotMap || { ox: 0, oy: 0, sx: 1, sy: 1 }
+      const px = (v) => map.ox + Number(v) * map.sx
+      const py = (v) => map.oy + Number(v) * map.sy
+      const actions = steps.map((a, i) => {
+        const need = (field) => {
+          if (a[field] === undefined || a[field] === null || a[field] === '') throw new Error('actions[' + i + '] of type "' + a.type + '" needs "' + field + '".')
+          return a[field]
+        }
+        const ms = (v) => Math.max(0, Math.min(10000, Number(v) || 0))
+        switch (a.type) {
+          case 'press':
+            return { type: 'press', key: String(need('key')), hold_ms: a.hold_ms === undefined ? undefined : ms(a.hold_ms) }
+          case 'key_down':
+          case 'key_up':
+            return { type: a.type, key: String(need('key')) }
+          case 'click':
+          case 'mouse_move':
+            return { type: a.type, x: px(need('x')), y: py(need('y')) }
+          case 'tap':
+            return { type: 'tap', x: px(need('x')), y: py(need('y')), hold_ms: a.hold_ms === undefined ? undefined : ms(a.hold_ms) }
+          case 'swipe':
+            return { type: 'swipe', x: px(need('x')), y: py(need('y')), to_x: px(need('to_x')), to_y: py(need('to_y')), ms: a.ms === undefined ? undefined : ms(a.ms) }
+          case 'wait':
+            return { type: 'wait', ms: ms(need('ms')) }
+          default:
+            throw new Error('actions[' + i + '] has an unknown type "' + a.type + '". Use press, key_down, key_up, click, mouse_move, tap, swipe or wait.')
+        }
+      })
+      const total = actions.reduce((n, a) => n + (a.type === 'wait' ? a.ms : a.type === 'swipe' ? a.ms || 250 : a.hold_ms || 60) + 20, 0)
+      if (total > 30_000) throw new Error('That sequence would take ' + Math.round(total / 1000) + ' seconds; keep it under 30.')
+      await showGameForAgent()
+      const reply = await ask({ type: 'input', actions }, total + 5000)
+      if (!reply.ok) throw new Error(reply.value)
+      await sleep(150)
+      const said = steps
+        .map((a) => a.type + (a.key ? ' ' + a.key : '') + (a.x !== undefined ? ' ' + a.x + ',' + a.y : '') + (a.to_x !== undefined ? ' → ' + a.to_x + ',' + a.to_y : '') + (a.hold_ms ? ' ' + a.hold_ms + 'ms' : a.ms ? ' ' + a.ms + 'ms' : ''))
+        .join(', ')
+      let shot = null
+      try {
+        shot = await gameShot()
+      } catch (e) {}
+      const errors = recentErrors()
+      const text = 'Input sent.' + (shot ? ' Screenshot after the sequence (' + shot.width + 'x' + shot.height + ').' : ' No screenshot could be taken afterwards.') + errors
+      return {
+        text,
+        title: 'Played it (' + steps.length + (steps.length === 1 ? ' input)' : ' inputs)'),
+        detail: said + errors,
+        bad: /New console warnings\/errors:[\s\S]*\[error\]/.test(errors),
+        image: shot ? { mediaType: 'image/jpeg', data: shot.data } : undefined,
+        shot: shot ? shot.url : undefined
+      }
+    }
+    case 'game_eval': {
+      const code = String(input.code || '').trim()
+      if (!code) throw new Error('code is empty.')
+      if (!frame) throw new Error('The game is not running. Call run_game first.')
+      const reply = await ask({ type: 'eval', code }, 10000)
+      if (!reply.ok) throw Object.assign(new Error(clip(String(reply.value), 4000)), { detail: code + '\n\n' + clip(String(reply.value), 2000) })
+      const value = String(reply.value)
+      return { text: clip(value, 12000), title: 'Checked the game', detail: code + '\n\n→ ' + clip(value, 2000) }
+    }
+    case 'game_device': {
+      const preset = DEVICES.find((d) => d.id === input.device)
+      if (!preset) throw new Error('Unknown device "' + input.device + '". Use ' + DEVICES.map((d) => d.id).join(', ') + '.')
+      setDevice(preset.id, Boolean(input.landscape) && preset.kind !== 'desktop')
+      if (frame || files['index.html']) {
+        showTab('game')
+        await runGame()
+        await sleep(800)
+      }
+      const text = describeDevice() + '. ' + (files['index.html'] ? 'The game was restarted.' : 'Nothing is running yet.')
+      return { text, title: 'Preview as ' + preset.label + (settings.landscape && preset.kind !== 'desktop' ? ' (sideways)' : ''), ran: false }
+    }
+    case 'view_image': {
+      const path = checkPath(input.path)
+      let type
+      let data
+      if (made[path]) {
+        if (!/^image\//.test(made[path].type)) throw new Error(path + ' is a ' + assetKind(made[path]) + ', not a picture.')
+        type = made[path].type
+        data = made[path].data
+      } else if (files[path] !== undefined && /\.svg$/i.test(path)) {
+        type = 'image/svg+xml'
+        data = b64(files[path])
+      } else if (files[path] !== undefined) throw new Error(path + ' is a text file, not a picture. Read it with read_file.')
+      else throw new Error('There is no picture ' + path + '.')
+      let img
+      try {
+        img = await imageForModel(type, data, 1024)
+      } catch (e) {
+        throw new Error(path + ' could not be opened as a picture.')
+      }
+      const text = path + ': ' + img.fullWidth + 'x' + img.fullHeight + ' pixels' + (img.width !== img.fullWidth ? ' (shown at ' + img.width + 'x' + img.height + ')' : '') + '.'
+      return { text, title: 'Looked at ' + path, image: { mediaType: img.mediaType, data: img.data }, shot: 'data:' + img.mediaType + ';base64,' + img.data }
+    }
+    case 'make_sound': {
+      if (soundsThisMessage >= SOUNDS_PER_MESSAGE) throw new Error('This message already made ' + SOUNDS_PER_MESSAGE + ' sounds, the most one message can make. Use what you have (or the Web Audio API), and tell the user they can ask for more in their next message.')
+      const prompt = String(input.prompt || '').trim()
+      if (prompt.length < 3) throw new Error('Describe the sound in the prompt.')
+      const base = checkPath(String(input.path || '').replace(/\.[a-z0-9]+$/i, ''))
+      const path = base + '.mp3'
+      if (files[path] !== undefined) throw new Error(path + ' is a text file. Save the sound under another name.')
+      const body = { text: prompt.slice(0, 450) }
+      if (Number(input.seconds) > 0) body.seconds = Math.min(22, Math.max(0.5, Number(input.seconds)))
+      if (input.loop === true) body.loop = true
+      soundsThisMessage++
+      if (progress) progress('Making a sound: ' + path)
+      const out = await call('POST', '/sound', body)
+      if (!out || !out.audio) throw new Error('No sound came back. Try again with a different description.')
+      putAsset(path, out.mime || 'audio/mpeg', out.audio, { seconds: Number(out.seconds) || undefined })
+      const text = 'Saved ' + path + ' (' + (out.seconds ? out.seconds + ' seconds, ' : '') + kb(assetSize(assets()[path])) + ')' + (body.loop ? ', made to loop' : '') + '. Play it by that path. You cannot hear it: tell the user what you made so they can listen.'
+      return { text, title: 'Made a sound: ' + path, detail: prompt, asset: path, changed: true }
+    }
+    case 'copy_file': {
+      const from = checkPath(input.from)
+      const to = checkPath(input.to)
+      if (from === to) throw new Error('from and to are the same path.')
+      if (made[from]) {
+        if (files[to] !== undefined) throw new Error(to + ' is a text file. Copy it to another name.')
+        const { type, data, ...extra } = made[from]
+        putAsset(to, type, data, extra)
+      } else if (files[from] !== undefined) {
+        if (made[to]) throw new Error(to + ' is a ' + assetKind(made[to]) + '. Copy it to another name.')
+        if (files[to] === undefined && Object.keys(files).length >= MAX_FILES) throw new Error('The project has too many files. Combine some.')
+        files[to] = files[from]
+        fileChanged(to)
+      } else throw new Error('There is no file ' + from + '.')
+      return { text: 'Copied ' + from + ' to ' + to + '.', title: 'Copied ' + from + ' to ' + to, changed: true }
+    }
     default:
       throw new Error('Unknown tool ' + name)
   }
@@ -1685,7 +2156,14 @@ function toolLabel(name) {
       list_files: 'Looking at the files',
       run_game: 'Running the game',
       game_logs: 'Reading the console',
+      game_screenshot: 'Looking at the game',
+      game_input: 'Playing the game',
+      game_eval: 'Checking the game',
+      game_device: 'Switching the preview',
+      view_image: 'Looking at a picture',
       make_picture: 'Making a picture',
+      make_sound: 'Making a sound',
+      copy_file: 'Copying a file',
       make_3d_model: 'Making a 3D model'
     }[name] || 'Working'
   )
@@ -1721,26 +2199,83 @@ const MODELS = [
   { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', group: 'More models', hint: 'The previous Sol.' },
   { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)', group: 'More models', hint: 'Older Pro.' },
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', group: 'More models', hint: 'The previous Flash.' },
-  { id: 'claude-haiku-4-5', label: 'Haiku 4.5', group: 'More models', hint: 'The previous Haiku.', effort: false }
+  { id: 'claude-haiku-4-5', label: 'Haiku 4.5', group: 'More models', hint: 'The previous Haiku.', effort: false, context: 200_000 }
 ]
 const EFFORTS = [
   { id: 'low', label: 'Low', hint: 'Fastest and uses the fewest tokens. Good for small changes.' },
   { id: 'medium', label: 'Medium', hint: 'Balanced. Right for most games.' },
   { id: 'high', label: 'High', hint: 'Most careful, slower, and uses the most tokens. For big or tricky games.' }
 ]
-const DEVICES = { portrait: [390, 844], landscape: [844, 390] }
+// How much the agent checks its own work by looking at and playing the game, as in the app.
+const TESTING = [
+  { id: 'thorough', label: 'Thorough', hint: 'Looks at the game and plays it to check it works. The best results; uses the most of your plan and takes longest.' },
+  { id: 'quick', label: 'Quick', hint: 'Runs the game and takes one short look after a change. Plays it more only for big new parts, or if something looks wrong.' },
+  { id: 'off', label: 'Off', hint: 'Runs the game and fixes errors, but does not look at it or play it unless you ask. Fastest and cheapest; you do the playtesting.' }
+]
+// What the Game tab previews the game as, as in the app: the computer, or a phone or tablet at its
+// real size in CSS pixels, with touch input and a mobile user agent.
+const DEVICES = [
+  { id: 'desktop', label: 'Computer', kind: 'desktop', width: 0, height: 0, os: null },
+  { id: 'iphone', label: 'iPhone 16', kind: 'phone', width: 393, height: 852, os: 'ios' },
+  { id: 'iphone-se', label: 'iPhone SE', kind: 'phone', width: 375, height: 667, os: 'ios' },
+  { id: 'pixel', label: 'Pixel 9', kind: 'phone', width: 412, height: 915, os: 'android' },
+  { id: 'ipad', label: 'iPad', kind: 'tablet', width: 820, height: 1180, os: 'ios' }
+]
+const USER_AGENTS = {
+  ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
+  android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+}
 
 const settings = (() => {
   let saved = {}
   try {
     saved = JSON.parse(store.get('mirg-web-settings') || '{}') || {}
   } catch (e) {}
-  return Object.assign({ model: null, effort: 'medium', device: 'desktop' }, saved)
+  // Testing is kept as "playtest": an older version of this page saved a "testing" choice nobody picked.
+  const out = Object.assign({ model: null, effort: 'medium', device: 'desktop', landscape: false, playtest: 'quick', modelAlways: false }, saved)
+  // The phone sizes of before ("portrait", "landscape") are an iPhone now.
+  if (out.device === 'portrait' || out.device === 'landscape') Object.assign(out, { landscape: out.device === 'landscape', device: 'iphone' })
+  if (!DEVICES.some((d) => d.id === out.device)) out.device = 'desktop'
+  if (!TESTING.some((t) => t.id === out.playtest)) out.playtest = 'quick'
+  return out
 })()
 const keepSettings = () => store.set('mirg-web-settings', JSON.stringify(settings))
 // Everyone starts on Opus, the free plan included, so a first game impresses.
 const currentModel = () => (MODELS.some((m) => m.id === settings.model) ? settings.model : 'claude-opus-5-5')
 const hasEffort = (model) => !MODELS.some((m) => m.id === model && m.effort === false)
+/** Past this many tokens of conversation it is summarized, as in the app: 150K, or 60% of a smaller model's context window. */
+const compactAt = (model) => Math.min(COMPACT_AT, Math.floor(((MODELS.find((m) => m.id === model) || {}).context || 1_000_000) * 0.6))
+
+const devicePreset = () => DEVICES.find((d) => d.id === settings.device) || DEVICES[0]
+/** The preview's size in CSS pixels, or null when the game fills the tab. */
+function deviceSize() {
+  const d = devicePreset()
+  if (d.kind === 'desktop') return null
+  return settings.landscape ? [d.height, d.width] : [d.width, d.height]
+}
+/** What the game's page is told about the device (create.js BOOT): touch, user agent, size. */
+function deviceInfo() {
+  const d = devicePreset()
+  if (d.kind === 'desktop') return null
+  const size = deviceSize()
+  return { touch: true, os: d.os, ua: USER_AGENTS[d.os], width: size[0], height: size[1] }
+}
+function describeDevice() {
+  const d = devicePreset()
+  const size = deviceSize()
+  if (!size) return 'Computer preview (fills the tab), mouse and keyboard input'
+  return d.label + ' preview, ' + (settings.landscape ? 'landscape' : 'portrait') + ' ' + size[0] + 'x' + size[1] + ', touch input'
+}
+/** Switch the preview; the game's page learns the device as it loads, so a running game is restarted. */
+function setDevice(id, landscape) {
+  const was = JSON.stringify(deviceInfo())
+  settings.device = DEVICES.some((d) => d.id === id) ? id : 'desktop'
+  settings.landscape = Boolean(landscape) && settings.device !== 'desktop'
+  keepSettings()
+  renderDevicePicker()
+  fitDevice()
+  return was !== JSON.stringify(deviceInfo())
+}
 
 function renderPickers() {
   const model = currentModel()
@@ -1765,10 +2300,43 @@ function renderPickers() {
   fill($('pick-model'), MODELS, model, (m) => m.label)
   fill($('pick-effort'), EFFORTS, settings.effort, (e) => 'Think: ' + e.label)
   $('pick-effort').hidden = !hasEffort(model)
+  fill($('pick-testing'), TESTING, settings.playtest, (t) => 'Test: ' + t.label)
   fill($('start-model'), MODELS, model, (m) => m.label)
   fill($('start-effort'), EFFORTS, settings.effort, (e) => 'Think: ' + e.label)
   $('start-effort').hidden = !hasEffort(model)
-  $('device').value = settings.device
+  fill($('start-testing'), TESTING, settings.playtest, (t) => 'Test: ' + t.label)
+  for (const id of ['pick-testing', 'start-testing']) $(id).title = 'How much the agent tests the game itself. ' + $(id).title
+  renderDevicePicker()
+}
+
+/** The preview's device list and the rotate button, in the Game tab and in Settings. */
+function renderDevicePicker() {
+  for (const id of ['device', 'pref-device']) {
+    const el = $(id)
+    if (!el) continue
+    if (el.options.length !== DEVICES.length || el.options[0].value !== 'desktop' || el.options[1].value !== 'iphone') {
+      el.innerHTML = ''
+      for (const d of DEVICES) {
+        const o = document.createElement('option')
+        o.value = d.id
+        o.textContent = d.label
+        el.appendChild(o)
+      }
+    }
+    el.value = settings.device
+  }
+  const rotate = $('rotate')
+  const desktop = devicePreset().kind === 'desktop'
+  rotate.disabled = desktop
+  rotate.setAttribute('aria-pressed', String(settings.landscape))
+  rotate.title = desktop ? 'Rotate (pick a phone or tablet first)' : settings.landscape ? 'Rotate to portrait' : 'Rotate to landscape'
+  if ($('pref-landscape')) {
+    $('pref-landscape').checked = settings.landscape
+    $('pref-landscape').disabled = desktop
+  }
+  const size = deviceSize()
+  $('device-caption').hidden = !size
+  if (size) $('device-caption').textContent = devicePreset().label + ' · ' + size[0] + '×' + size[1] + ' · touch'
 }
 
 $('start-model').onchange = (e) => {
@@ -1791,34 +2359,56 @@ $('pick-effort').onchange = (e) => {
   keepSettings()
   renderPickers()
 }
+for (const id of ['pick-testing', 'start-testing'])
+  $(id).onchange = (e) => {
+    settings.playtest = e.target.value
+    keepSettings()
+    renderPickers()
+  }
 $('device').onchange = (e) => {
-  settings.device = e.target.value
-  keepSettings()
-  fitDevice()
+  if (setDevice(e.target.value, settings.landscape) && frame) runGame()
+}
+$('rotate').onclick = () => {
+  if (devicePreset().kind === 'desktop') return
+  if (setDevice(settings.device, !settings.landscape) && frame) runGame()
 }
 
 /** Shows the game at a phone's size, scaled down to fit the pane, or filling it. */
 function fitDevice() {
   const wrap = $('game-wrap')
-  const size = DEVICES[settings.device]
+  const size = deviceSize()
   wrap.classList.toggle('device', Boolean(size))
   if (!frame) return
   if (!size) {
     frame.style.width = frame.style.height = frame.style.transform = ''
     return
   }
-  const scale = Math.min(1, (wrap.clientWidth - 40) / size[0], (wrap.clientHeight - 40) / size[1])
+  const scale = Math.min(1, (wrap.clientWidth - 40) / size[0], (wrap.clientHeight - 56) / size[1])
   frame.style.width = size[0] + 'px'
   frame.style.height = size[1] + 'px'
-  frame.style.transform = scale < 1 ? 'scale(' + scale + ')' : ''
+  frame.style.transform = 'translate(-50%, -50%)' + (scale < 1 && scale > 0 ? ' scale(' + scale + ')' : '')
 }
 window.addEventListener('resize', fitDevice)
+// The console opening or closing changes the room the preview has.
+if (window.ResizeObserver) new ResizeObserver(() => fitDevice()).observe($('game-wrap'))
 
 function deviceNote() {
   let note = ''
-  const size = DEVICES[settings.device]
-  if (size) note += '\n\n[The Game tab is showing a phone preview, ' + size[0] + '×' + size[1] + ' (' + settings.device + '). The game should fit that screen and be playable by touch.]'
+  const size = deviceSize()
+  if (size) note += '\n\n[The Game tab is showing a ' + describeDevice() + '. The game should fit that screen and be playable by touch.]'
   return note
+}
+
+/**
+ * The testing mode rides along with each message, not in the system prompt, so switching it
+ * mid-chat neither breaks the prompt cache nor needs a new chat (as in the app).
+ */
+function testingNote() {
+  if (settings.playtest === 'quick')
+    return '\n\n[Testing mode: Quick, set by the user to save time and usage. After building or changing it, run it, take one game_screenshot and check the console: one short check. Play it with game_input and game_eval only for a big new system (physics, levels, saving, enemies), or when something looks broken or the user asks.]'
+  if (settings.playtest === 'off')
+    return '\n\n[Testing mode: Off, set by the user. Do not take screenshots or playtest unless the user asks. After changes, run it and fix any errors it reports, then tell the user it is ready for them to try.]'
+  return ''
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1828,11 +2418,12 @@ function deviceNote() {
 const GAME_ART =
   'Draw simple things in code (canvas shapes, SVG, 3D geometry and materials, particles). For art that matters to how the game looks (characters, enemies, items, backgrounds, tiles, a title screen), make_picture makes a real picture for about 3K of the user\'s tokens, at most ' + PICTURES_PER_MESSAGE + ' per message: give every picture in a game the same style words, use transparent_background for anything drawn over the scene, and set max_size to about the size it is shown at. ' +
   'Use pictures and models by plain relative paths from index.html, such as "assets/hero.webp" (not new URL(..., import.meta.url)); they work in the Game tab and once shared. ' +
+  'You get each picture back to look at; make it again only if it is unusable. view_image looks at any picture in the project, including ones the user attached. ' +
   'On Pro and Max, make_3d_model turns one of those pictures into a real textured 3D model (.glb) for a Three.js game, after the user agrees to its cost; on the free plan, build 3D from simple shapes and say in one sentence that 3D models come with Pro. ' +
-  'There is no sound generation here: make sounds with the Web Audio API.'
+  'For sound, make_sound makes a real sound effect (.mp3) from a description, at most ' + SOUNDS_PER_MESSAGE + ' per message, for the sounds that matter (jump, hit, coin, explosion); play it by its plain relative path such as "assets/jump.mp3". Make other sounds with the Web Audio API. Start audio on the first input.'
 const APP_ART = 'Use simple shapes, SVG icons and emoji. When a real picture clearly helps (a logo, a header picture), make_picture makes one for about 3K of the user\'s tokens; use it by a plain relative path such as "assets/logo.webp".'
 
-const SYSTEM = `You are the game-building agent in Mirg on the web: the user describes a game in this chat and you build it as a web game that runs in the Game tab next to the chat, in their browser. The user sees this chat, a Game tab where the game runs, and a Code tab with the files. You work with tools: you write the files, run the game, read its state and play it.
+const SYSTEM = `You are the game-building agent in Mirg on the web: the user describes a game in this chat and you build it as a web game that runs in the Game tab next to the chat, in their browser. The user sees this chat, a Game tab where the game runs, and a Code tab with the files. You work with tools: you write the files, run the game, look at it, read its state and play it.
 
 # Who you are working with
 Often a beginner, often young, sometimes on a school Chromebook. Talk about the game in plain, friendly language, keep replies short, and never paste code into the chat: put it in files. Make the change rather than asking permission. Ask a question only when a decision is really theirs (the feel or theme of the game) and you cannot reasonably choose. Keep content suitable for all ages.
@@ -1842,16 +2433,20 @@ Web games only: index.html at the top of the project plus ES modules, with no bu
 If the user asks for Godot, Unity, Unreal, Roblox, Minecraft mods, pygame or a native app, say in one sentence that those need the Mirg desktop app (mirg.ai/download, Mac and Windows) and offer to make a web version here instead.
 
 # How to work
-The loop is: build, run, fix. You do not playtest here: the user plays the game themselves and tells you what to change.
-- Write all the files of a small game in one reply. A single reply must not write more than about 250 lines of code in total, thinking included in its length: a longer reply is cut off and the user pays for it without getting anything. For a bigger game, split the code into modules of up to about 200 lines and write one per reply; write a longer file in parts (write_file with the first part, then append_file in the following replies).
+The loop is: build, run, look, play, fix.
+- After changing the game, call run_game and then game_screenshot to see what actually rendered. A blank or wrong screen and console errors are yours to fix before you report back.
+- Verify behaviour, not just rendering. Use game_input to play (move, jump, shoot, click or tap the buttons) and game_eval to read exact state such as positions, score or entity counts. To make that possible, expose the game's live state on a global in games you write, e.g. window.__game = { player, enemies, score, state }.
+- Do several things per step: every reply re-reads the whole conversation, so the number of steps is what the user pays for most. You can call several tools in one reply and they run in the order you list them, so check in one reply with run_game, game_screenshot, game_input and game_eval together. Split into separate steps only when the next action really depends on what the last one showed.
+- Write all the files of a small game in one reply. A single reply must not write more than about 300 lines of code in total, thinking included in its length: a longer reply is cut off and the user pays for it without getting anything. For a bigger game, split the code into modules of up to about 200 lines and write one per reply; write a longer file in parts (write_file with the first part, then append_file in the following replies).
 - Plan briefly before writing code: the plan is not shown to the user and counts toward the reply's length.
-- Then call run_game once. Errors it reports are yours to fix before you reply; when it reports none, stop and hand the game over.
-- Every step costs the user part of their plan, so do not re-read files you just wrote or re-run the game when nothing changed. Once the project is bigger than a few files, never read a whole long file to change one part: find the spot with search, read just those lines with start_line and end_line, and change them with edit_file. Keep each module focused on one thing (player, cars, map, UI) so a change touches one small file.
+- Match the checking to the size of the job, because every step costs the user part of their plan. For a small game or a small change, do one pass: one screenshot and one short playtest that reads state with game_eval. If that pass is clean, stop and report. Do not re-screenshot to admire it, re-read files you just wrote, or test things you did not change. Save repeated rounds of playtesting for bigger games, new systems (physics, levels, saving, enemies) and anything that failed the first check. Each message says how much testing the user wants (Thorough, Quick or Off): follow it.
+- Once the project is bigger than a few files, never read a whole long file to change one part: find the spot with search, read just those lines with start_line and end_line, and change them with edit_file. Keep each module focused on one thing (player, cars, map, UI) so a change touches one small file.
 - Match the build to the request: "a simple Pong game" wants a small, clean game, not title screens, settings and systems nobody asked for.
-- Finish with a short summary of what changed and how to play (the controls), not a list of files.
+- Say what you verified and what you could not. Finish with a short summary of what changed and how to play (the controls), not a list of files.
 
 # Every game
 - Shared games are often opened on phones, so add simple touch controls as well as keyboard and mouse (tap, swipe, or a few large on-screen buttons shown only on touch devices), size the canvas to the window and handle resizing, and start audio on the first input.
+- For a game meant for phones, call game_device to preview it as a phone in the orientation it is designed for: screenshots then show the phone's layout and input arrives as touch. Playtest it with tap and swipe, keep important things clear of the notch (CSS env(safe-area-inset-*)), and use <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">.
 - The game runs in a sandboxed frame. Do not rely on cookies or on fetching files that are not in the project.
 - Give index.html a <title> with the game's name.
 - No crypto: do not build anything with cryptocurrency. That means no crypto wallets, MetaMask or other wallet connections, web3 or blockchain libraries, wallet addresses, real coins or tokens such as Bitcoin or Ethereum, NFTs, and no crypto-themed games. If the user asks for one, say Mirg does not make crypto games for now and offer the same idea without crypto (for example in-game coins). Mirg holds any shared game that mentions crypto.
@@ -1866,7 +2461,7 @@ Use PeerJS with Mirg's relay: load <script src="https://play.mirg.ai/_mirg/onlin
 The Share button at the top gives the user a link anyone can play on a computer or a phone, and can list the game on mirg.ai's games page. Suggest it when the game is fun and working.`
 
 // Apps (behind the 'apps' switch until launch): the same agent, told it is making an everyday app.
-const APP_SYSTEM = `You are the app-building agent in Mirg on the web: the user describes an app, something useful for everyday life such as a voice recorder, a habit tracker, a sign-up sheet, a flashcard maker, a budget or a chore chart, and you build it as a web app that runs in the App tab next to the chat, in their browser. The user sees this chat, an App tab where the app runs, and a Code tab with the files. You work with tools: you write the files and run the app.
+const APP_SYSTEM = `You are the app-building agent in Mirg on the web: the user describes an app, something useful for everyday life such as a voice recorder, a habit tracker, a sign-up sheet, a flashcard maker, a budget or a chore chart, and you build it as a web app that runs in the App tab next to the chat, in their browser. The user sees this chat, an App tab where the app runs, and a Code tab with the files. You work with tools: you write the files, run the app, look at it and use it.
 
 # Who you are working with
 Anyone: parents, teachers, small businesses, students, often not programmers. Talk about the app in plain, friendly language, keep replies short, and never paste code into the chat: put it in files. Make the change rather than asking permission. Ask a question only when a decision is really theirs and you cannot reasonably choose. Keep content suitable for all ages.
@@ -1876,15 +2471,16 @@ Web apps only: index.html at the top of the project plus ES modules and CSS, wit
 If the user asks for a native phone app, an app store app or a desktop program, say in one sentence that Mirg makes web apps that open from a link on any phone or computer, and build that.
 
 # How to work
-The loop is: build, run, fix. The user tries the app themselves and tells you what to change.
-- Write all the files of a small app in one reply. A single reply must not write more than about 250 lines of code in total, thinking included in its length: a longer reply is cut off and the user pays for it without getting anything. For a bigger app, split the code into modules of up to about 200 lines and write one per reply; write a longer file in parts (write_file with the first part, then append_file in the following replies).
+The loop is: build, run, look, use, fix.
+- After changing the app, call run_game (it runs the app) and then game_screenshot to see what actually rendered. A blank or wrong screen and console errors are yours to fix before you report back.
+- Check that it works, not just that it shows: use game_input to tap through the main flow and game_eval to read state. Each message says how much testing the user wants (Thorough, Quick or Off): follow it, and keep the checking small for a small change.
+- Write all the files of a small app in one reply. A single reply must not write more than about 300 lines of code in total, thinking included in its length: a longer reply is cut off and the user pays for it without getting anything. For a bigger app, split the code into modules of up to about 200 lines and write one per reply; write a longer file in parts (write_file with the first part, then append_file in the following replies).
 - Plan briefly before writing code: the plan is not shown to the user and counts toward the reply's length.
-- Then call run_game once (it runs the app). Errors it reports are yours to fix before you reply; when it reports none, stop and hand the app over.
-- Every step costs the user part of their plan, so do not re-read files you just wrote or re-run the app when nothing changed. Once the project is bigger than a few files, never read a whole long file to change one part: find the spot with search, read just those lines with start_line and end_line, and change them with edit_file. Keep each module focused on one thing (player, cars, map, UI) so a change touches one small file.
+- Every step costs the user part of their plan, so do not re-read files you just wrote or re-run the app when nothing changed. Once the project is bigger than a few files, never read a whole long file to change one part: find the spot with search, read just those lines with start_line and end_line, and change them with edit_file. Keep each module focused on one thing so a change touches one small file.
 - Match the build to the request: a simple tool should stay simple. Finish with a short summary of what it does and how to use it, not a list of files.
 
 # Every app
-- Design for phones first: one column that also looks good on a computer, tap targets at least 44px, text at least 16px, no sideways scrolling, clear empty states ("No recordings yet"), and a calm, consistent look. Follow the system's light or dark setting (prefers-color-scheme).
+- Design for phones first: one column that also looks good on a computer, tap targets at least 44px, text at least 16px, no sideways scrolling, clear empty states ("No recordings yet"), and a calm, consistent look. Follow the system's light or dark setting (prefers-color-scheme). Check it at phone size: game_device switches the preview to a phone.
 - Load the Mirg toolkit in index.html: <script src="https://play.mirg.ai/_mirg/app.js"></script>. It is how the app keeps things and talks to Mirg. Never use localStorage, sessionStorage, IndexedDB, cookies, Firebase, Supabase or any other backend yourself, and never ask for API keys. Every call returns a Promise:
   - await Mirg.device.set(key, value) / get(key) / remove(key) / keys(): kept on this device only (settings, drafts, things that are fine to lose).
   - await Mirg.data.set(key, value) / get / remove / keys: kept in the person's Mirg account, on every device they use. Use it for what people would be upset to lose (their notes, habits, budget). Mirg asks them to sign in the first time it is needed.
@@ -1914,7 +2510,7 @@ function promptSection(text, heading) {
 // With apps on (behind the 'apps' switch until launch) there is one box for anything: the agent
 // works out from the request whether to make a game or an app, and follows the rules for each.
 const ANY_SYSTEM = [
-  `You are the building agent in Mirg on the web: the user describes what they want to make, a game or an app, and you build it as a web game or web app that runs in the Preview tab next to the chat, in their browser. The user sees this chat, a Preview tab where it runs, and a Code tab with the files. You work with tools: you write the files, run it and read its state.`,
+  `You are the building agent in Mirg on the web: the user describes what they want to make, a game or an app, and you build it as a web game or web app that runs in the Preview tab next to the chat, in their browser. The user sees this chat, a Preview tab where it runs, and a Code tab with the files. You work with tools: you write the files, run it, look at it, read its state and try it.`,
   `# Game or app
 Work out from the request what to make; never ask the user to choose between a game and an app.
 - Something to play (a game, a puzzle, a toy, a quiz to play for points) is a game: follow "Every game".
@@ -1926,7 +2522,15 @@ Work out from the request what to make; never ask the user to choose between a g
   `# What you can build here
 Web games and web apps: index.html at the top of the project plus ES modules and CSS, with no build step and no npm. Load libraries from a CDN through an import map (Three.js for 3D, Phaser for 2D arcade games, plain Canvas 2D for simple games; for apps prefer plain HTML, CSS and JavaScript, with a library only when it clearly helps, such as charts). ${GAME_ART} For apps: ${APP_ART} Make it look deliberate and consistent.
 If the user asks for Godot, Unity, Unreal, Roblox, Minecraft mods or pygame, say in one sentence that those need the Mirg desktop app (mirg.ai/download, Mac and Windows) and offer to make a web version here instead.`,
-  promptSection(SYSTEM, 'How to work').replace('the user plays the game themselves', 'the user tries it themselves').replace('a small game', 'a small game or app').replace('For a bigger game', 'For a bigger project').replace('hand the game over', 'hand it over').replace('re-run the game', 're-run it'),
+  promptSection(SYSTEM, 'How to work')
+    .replace('The loop is: build, run, look, play, fix.', 'The loop is: build, run, look, play or use, fix.')
+    .replace('After changing the game,', 'After changing it,')
+    .replace('click or tap the buttons)', 'click or tap the buttons; for an app, tap through its main flow)')
+    .replace('a small game in one reply', 'a small game or app in one reply')
+    .replace('For a bigger game', 'For a bigger project')
+    .replace('For a small game or a small change', 'For a small game or app, or a small change')
+    .replace('bigger games, new systems', 'bigger projects, new systems')
+    .replace('how to play (the controls)', 'how to play or use it (the controls)'),
   promptSection(SYSTEM, 'Every game'),
   promptSection(APP_SYSTEM, 'Every app'),
   promptSection(SYSTEM, 'Leaderboards and high scores'),
@@ -2322,7 +2926,16 @@ const ADAPTERS = {
       return messages.length - 1
     },
     addResults(messages, results) {
-      messages.push({ role: 'user', content: results.map((r) => ({ type: 'tool_result', tool_use_id: r.call.id, content: r.content, is_error: r.isError || undefined })) })
+      // A picture the tool returned (a screenshot, a picture made or looked at) goes back with its answer.
+      messages.push({
+        role: 'user',
+        content: results.map((r) => ({
+          type: 'tool_result',
+          tool_use_id: r.call.id,
+          content: r.image ? [{ type: 'text', text: r.content }, { type: 'image', source: { type: 'base64', media_type: r.image.mediaType, data: r.image.data } }] : r.content,
+          is_error: r.isError || undefined
+        }))
+      })
     },
     async turn(model, messages, signal, ui, opts) {
       const body = {
@@ -2422,7 +3035,14 @@ const ADAPTERS = {
       return messages.length - 1
     },
     addResults(messages, results) {
-      for (const r of results) messages.push({ type: 'function_call_output', call_id: r.call.id, output: r.isError ? 'ERROR: ' + r.content : r.content })
+      for (const r of results) {
+        const text = r.isError ? 'ERROR: ' + r.content : r.content
+        messages.push({
+          type: 'function_call_output',
+          call_id: r.call.id,
+          output: r.image ? [{ type: 'input_text', text }, { type: 'input_image', image_url: 'data:' + r.image.mediaType + ';base64,' + r.image.data, detail: 'auto' }] : text
+        })
+      }
     },
     mend(messages) {
       const answered = new Set(messages.filter((m) => m.type === 'function_call_output').map((m) => m.call_id))
@@ -2532,7 +3152,13 @@ const ADAPTERS = {
     addResults(messages, results) {
       messages.push({
         role: 'user',
-        parts: results.map((r) => ({ functionResponse: Object.assign(r.call.gid ? { id: r.call.gid } : {}, { name: r.call.name, response: r.isError ? { error: r.content } : { output: r.content } }) }))
+        parts: results.map((r) => ({
+          functionResponse: Object.assign(
+            r.call.gid ? { id: r.call.gid } : {},
+            { name: r.call.name, response: r.isError ? { error: r.content } : { output: r.content } },
+            r.image ? { parts: [{ inlineData: { mimeType: r.image.mediaType, data: r.image.data } }] } : {}
+          )
+        }))
       })
     },
     mend(messages) {
@@ -2631,7 +3257,7 @@ const quietUi = { start() {}, delta() {}, stop() {} }
 
 /** When the conversation has grown long, replace it with a summary written by the model. */
 async function compact(c, signal) {
-  if ((c.contextTokens || 0) < COMPACT_AT || !c.messages.length) return ''
+  if ((c.contextTokens || 0) < compactAt(currentModel()) || !c.messages.length) return ''
   const notice = addItem({ kind: 'notice', text: 'Summarizing earlier messages to keep the conversation fast…' })
   const adapter = ADAPTERS[c.provider]
   const messages = JSON.parse(JSON.stringify(c.messages))
@@ -2682,6 +3308,9 @@ async function agent(text, files) {
   setRunning(true)
   picturesThisMessage = 0
   modelsThisMessage = 0
+  soundsThisMessage = 0
+  peek = false
+  renderCover()
   let changed = false
   let userItem = null
   let pendingMark = null
@@ -2709,11 +3338,13 @@ async function agent(text, files) {
     // Older snapshots are dropped so a long session does not fill the browser's storage.
     const turns = c.items.filter((i) => i.kind === 'user' && i.before)
     for (const old of turns.slice(0, Math.max(0, turns.length - 24))) delete old.before
+    // Attached files that are not text (and the pictures, as they are) are kept in the project, as in the app.
+    const kept = keepAttachments(files)
     userItem = addItem({
       kind: 'user',
       text,
       pics: files.filter((f) => f.kind === 'image').map((i) => i.thumb),
-      docs: files.filter((f) => f.kind === 'text').map((f) => f.name),
+      docs: files.filter((f) => f.kind !== 'image').map((f) => f.name),
       before: JSON.parse(JSON.stringify(project.files)),
       mark: c.messages.length,
       tokens: 0,
@@ -2723,7 +3354,7 @@ async function agent(text, files) {
       c.title = text.replace(/\s+/g, ' ').slice(0, 60) || 'Chat'
       renderChatName()
     }
-    const at = adapter.addUser(c.messages, recap + text + note + deviceNote(), files)
+    const at = adapter.addUser(c.messages, recap + text + note + attachmentNote(kept) + testingNote() + deviceNote(), files)
     // Restore cuts the history back to just before this message.
     userItem.mark = Math.min(userItem.mark, at)
     save()
@@ -2819,13 +3450,16 @@ async function agent(text, files) {
         const t0 = Date.now()
         let out
         let isError = false
+        let image = null
         try {
           const r = await runTool(call.name, call.input || {}, (title) => {
             item.title = title
             refresh(item)
           })
           out = r.text
+          image = r.image || null
           Object.assign(item, { title: r.title, detail: r.detail, bad: Boolean(r.bad) }, r.asset ? { asset: r.asset } : {})
+          if (r.shot) keepShot(item, r.shot)
           if (r.changed) changed = true
           if (r.ran) changed = false
         } catch (e) {
@@ -2836,7 +3470,7 @@ async function agent(text, files) {
         item.running = false
         item.ms = Date.now() - t0
         refresh(item)
-        results.push({ call, content: String(out).slice(0, 30000), isError })
+        results.push(Object.assign({ call, content: String(out).slice(0, 30000), isError }, image ? { image } : {}))
       }
       // Every tool call needs an answer, even when the user pressed Stop part way through.
       for (const call of result.calls) if (!results.some((r) => r.call === call)) results.push({ call, content: 'Stopped by the user.', isError: true })
@@ -2927,6 +3561,10 @@ function setRunning(on) {
     ticker = setInterval(tick, 1000)
   }
   document.querySelectorAll('[data-restore]').forEach((b) => (b.hidden = on))
+  // While the agent works the game stays laid out (invisibly, behind the chat on a phone-sized
+  // screen) so it can look at and play it; and it is covered, as in the app.
+  $('panes').classList.toggle('agent-on', on)
+  renderCover()
 }
 
 window.addEventListener('beforeunload', (e) => {
@@ -3084,6 +3722,21 @@ function draw(item) {
       span.title = 'Mirg tokens this message used (pricier models use more for the same work) and how long the agent worked on it'
       meta.appendChild(span)
     }
+    // What this message changed, as in the app: "3 files changed" opens the changes, file by file.
+    const after = item.before && filesAfter(item)
+    const changes = after ? changesOf(item.before, after) : []
+    if (changes.length) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'changed'
+      b.textContent = changes.length + (changes.length === 1 ? ' file changed' : ' files changed')
+      b.title = 'See what this message changed'
+      b.onclick = () => {
+        const now = filesAfter(item)
+        if (now) openDiff(changesOf(item.before, now))
+      }
+      meta.appendChild(b)
+    }
     if (item.before && item.mark !== undefined) {
       const b = document.createElement('button')
       b.type = 'button'
@@ -3123,6 +3776,22 @@ function draw(item) {
       img.alt = item.asset
       img.src = 'data:' + pic.type + ';base64,' + pic.data
       el.appendChild(img)
+    } else if (pic && /^audio\//.test(pic.type)) {
+      // A sound the agent made, to listen to right here.
+      const audio = document.createElement('audio')
+      audio.className = 'made-sound'
+      audio.controls = true
+      audio.preload = 'none'
+      audio.src = 'data:' + pic.type + ';base64,' + pic.data
+      el.appendChild(audio)
+    }
+    if (item.shot) {
+      // What the agent saw: a screenshot of the game, or a picture it looked at.
+      const img = document.createElement('img')
+      img.className = 'agent-shot'
+      img.alt = 'What the agent saw'
+      img.src = item.shot
+      el.appendChild(img)
     }
   } else if (item.kind === 'confirm') {
     el = document.createElement('div')
@@ -3136,15 +3805,25 @@ function draw(item) {
     const row = document.createElement('div')
     row.className = 'confirm-row'
     if (done) {
+      // "Always allow", as in the app: yes now, and the agent stops asking (Settings turns it back off).
+      let always = null
+      if (item.always) {
+        const label = document.createElement('label')
+        label.className = 'check always-allow'
+        always = document.createElement('input')
+        always.type = 'checkbox'
+        label.append(always, document.createTextNode(' Always allow'))
+        el.appendChild(label)
+      }
       for (const [label, yes] of [['Yes, make it', true], ['No thanks', false]]) {
         const b = document.createElement('button')
         b.type = 'button'
         b.className = 'btn small' + (yes ? ' primary' : '')
         b.textContent = label
-        b.onclick = () => done(yes)
+        b.onclick = () => done(yes, Boolean(always && always.checked))
         row.appendChild(b)
       }
-    } else row.textContent = item.answer === true ? 'You said yes.' : item.answer === false ? 'You said no.' : 'Not answered.'
+    } else row.textContent = item.answer === true ? (item.alwaysSet ? 'You said yes, and to always allow it. Change that in Settings.' : 'You said yes.') : item.answer === false ? 'You said no.' : 'Not answered.'
     el.appendChild(row)
   } else if (item.kind === 'error') {
     el = document.createElement('div')
@@ -3513,6 +4192,105 @@ document.addEventListener('click', (e) => {
 $('new-chat').onclick = newChat
 
 // ---------------------------------------------------------------------------------------------
+// What a message changed: the files before it, against the files before the next one (or now).
+
+/** The text files as they were after a message, or null while it is still being worked on (or no longer known). */
+function filesAfter(item) {
+  const items = chat().items
+  const i = items.indexOf(item)
+  if (i < 0) return null
+  for (let j = i + 1; j < items.length; j++) if (items[j].kind === 'user') return items[j].before || null
+  return running ? null : project.files
+}
+
+function changesOf(before, after) {
+  const out = []
+  for (const path of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (before[path] === after[path]) continue
+    out.push({ path, status: before[path] === undefined ? 'added' : after[path] === undefined ? 'deleted' : 'modified', before: before[path] || '', after: after[path] || '' })
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path))
+}
+
+/** A line-by-line diff of two texts: [{ t: ' ' | '-' | '+', text }], with long unchanged runs folded to '…'. */
+function lineDiff(from, to) {
+  const A = from ? from.split('\n') : []
+  const B = to ? to.split('\n') : []
+  let start = 0
+  while (start < A.length && start < B.length && A[start] === B[start]) start++
+  let end = 0
+  while (end < A.length - start && end < B.length - start && A[A.length - 1 - end] === B[B.length - 1 - end]) end++
+  const a = A.slice(start, A.length - end)
+  const b = B.slice(start, B.length - end)
+  const ops = A.slice(0, start).map((text) => ({ t: ' ', text }))
+  if (a.length * b.length > 0 && a.length * b.length <= 4_000_000 && a.length < 65535 && b.length < 65535) {
+    // Longest common subsequence of the changed middle.
+    const w = b.length + 1
+    const L = new Uint16Array((a.length + 1) * w)
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i * w + j] = a[i] === b[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1])
+    let i = 0
+    let j = 0
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) {
+        ops.push({ t: ' ', text: a[i++] })
+        j++
+      } else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) ops.push({ t: '-', text: a[i++] })
+      else ops.push({ t: '+', text: b[j++] })
+    }
+    while (i < a.length) ops.push({ t: '-', text: a[i++] })
+    while (j < b.length) ops.push({ t: '+', text: b[j++] })
+  } else {
+    for (const text of a) ops.push({ t: '-', text })
+    for (const text of b) ops.push({ t: '+', text })
+  }
+  for (const text of A.slice(A.length - end)) ops.push({ t: ' ', text })
+  // Three lines of context around each change.
+  const near = ops.map(() => false)
+  ops.forEach((o, k) => {
+    if (o.t === ' ') return
+    for (let d = Math.max(0, k - 3); d <= Math.min(ops.length - 1, k + 3); d++) near[d] = true
+  })
+  const out = []
+  ops.forEach((o, k) => {
+    if (near[k]) out.push(o)
+    else if (out.length && out[out.length - 1].t !== '…') out.push({ t: '…', text: '' })
+    else if (!out.length) out.push({ t: '…', text: '' })
+  })
+  return out
+}
+
+function openDiff(changes) {
+  const list = $('diff-files')
+  const body = $('diff-body')
+  list.textContent = ''
+  const show = (c) => {
+    list.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.path === c.path))
+    body.textContent = ''
+    for (const o of lineDiff(c.before, c.after)) {
+      const row = document.createElement('div')
+      row.className = 'diff-line' + (o.t === '+' ? ' add' : o.t === '-' ? ' del' : o.t === '…' ? ' gap' : '')
+      row.textContent = o.t === '…' ? '…' : o.t + ' ' + o.text
+      body.appendChild(row)
+    }
+  }
+  for (const c of changes) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.dataset.path = c.path
+    const mark = document.createElement('span')
+    mark.className = 'diff-status ' + c.status
+    mark.textContent = { added: 'A', modified: 'M', deleted: 'D' }[c.status]
+    b.append(mark, document.createTextNode(' ' + c.path))
+    b.onclick = () => show(c)
+    list.appendChild(b)
+  }
+  $('diff-title').textContent = changes.length + (changes.length === 1 ? ' file changed' : ' files changed')
+  if (changes[0]) show(changes[0])
+  $('diffbox').showModal()
+}
+$('diff-close').onclick = () => $('diffbox').close()
+
+// ---------------------------------------------------------------------------------------------
 // Restore: put the game and the chat back to how they were before a message.
 
 let lastRestore = null
@@ -3554,9 +4332,16 @@ $('undo-restore').onclick = () => {
 // by a browser game made of text files, so they are turned away with a reason.
 
 let pendingFiles = []
-const MAX_FILES_PER_MESSAGE = 6
+// As in the app: up to 10 files a message, 25 MB in all. Pictures go to the model to look at; text and
+// code files travel inside the message; anything else (a sound, a model, a PDF…) is kept in the project
+// for the agent to use.
+const MAX_FILES_PER_MESSAGE = 10
+const MAX_ATTACH_BYTES = 25 * 1024 * 1024
 const MAX_TEXT_FILE = 200_000
+/** An attached picture is kept in the project as it is when it is at most this big (a sprite, a sheet). */
+const MAX_KEPT_PICTURE = 4 * 1024 * 1024
 const TEXT_FILE = /\.(txt|md|markdown|js|mjs|cjs|ts|jsx|tsx|json|html|htm|css|csv|tsv|xml|svg|yaml|yml|toml|ini|glsl|frag|vert|lua|py|gd|cs|java|c|cpp|h|rb|go|rs|log)$/i
+const pendingBytes = () => pendingFiles.reduce((n, f) => n + (f.size || 0), 0)
 
 async function readPicture(file) {
   const url = URL.createObjectURL(file)
@@ -3575,7 +4360,10 @@ async function readPicture(file) {
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
       return canvas.toDataURL('image/jpeg', quality)
     }
-    return { kind: 'image', name: file.name, mediaType: 'image/jpeg', data: draw(1568, 0.85).split(',')[1], thumb: draw(160, 0.7) }
+    const out = { kind: 'image', name: file.name, mediaType: 'image/jpeg', data: draw(1568, 0.85).split(',')[1], thumb: draw(160, 0.7), size: file.size }
+    // The picture itself too, so the agent can put it in the game (a sprite keeps its transparency).
+    if (file.size <= MAX_KEPT_PICTURE) out.raw = { type: file.type, data: base64Of(new Uint8Array(await file.arrayBuffer())), width: img.naturalWidth, height: img.naturalHeight }
+    return out
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -3588,12 +4376,14 @@ async function attach(list) {
       refused.push('Up to ' + MAX_FILES_PER_MESSAGE + ' files per message.')
       break
     }
+    if (pendingBytes() + f.size > MAX_ATTACH_BYTES) {
+      refused.push(f.name + " can't be attached: the files on one message can be up to " + MAX_ATTACH_BYTES / 1024 / 1024 + ' MB in all.')
+      continue
+    }
     try {
       if (/^image\/(png|jpeg|webp|gif)$/.test(f.type)) pendingFiles.push(await readPicture(f))
-      else if (TEXT_FILE.test(f.name) || /^text\//.test(f.type) || f.type === 'application/json') {
-        if (f.size > MAX_TEXT_FILE) refused.push(f.name + ' is too big (over 200 KB) to attach.')
-        else pendingFiles.push({ kind: 'text', name: f.name, text: await f.text() })
-      } else refused.push(f.name + " can't be attached: the web version takes pictures and text or code files. For sounds, 3D models and other files, use the Mirg desktop app.")
+      else if ((TEXT_FILE.test(f.name) || /^text\//.test(f.type) || f.type === 'application/json') && f.size <= MAX_TEXT_FILE) pendingFiles.push({ kind: 'text', name: f.name, text: await f.text(), size: f.size })
+      else pendingFiles.push({ kind: 'file', name: f.name, type: f.type || 'application/octet-stream', data: base64Of(new Uint8Array(await f.arrayBuffer())), size: f.size })
     } catch (e) {
       refused.push('Could not read ' + f.name + '.')
     }
@@ -3602,9 +4392,67 @@ async function attach(list) {
   if (refused.length) toast(refused.join(' '))
 }
 
+/** A free path for an attached file in the project, keeping its name readable. */
+function attachmentPath(name) {
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 ? name.slice(dot).toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 10) : ''
+  const base = (dot > 0 ? name.slice(0, dot) : name).replace(/[^\w.-]+/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, 60) || 'file'
+  let path = ATTACH_DIR + base + ext
+  for (let n = 2; assets()[path] || project.files[path] !== undefined; n++) path = ATTACH_DIR + base + '-' + n + ext
+  return path
+}
+
+/** Keeps a message's attached files in the project. Returns what was kept (path, picture or not) and what could not be. */
+function keepAttachments(files) {
+  const kept = []
+  for (const f of files) {
+    const data = f.kind === 'file' ? { type: f.type, data: f.data } : f.kind === 'image' && f.raw ? f.raw : null
+    if (!data) continue
+    const path = attachmentPath(f.name)
+    try {
+      putAsset(path, data.type, data.data, data.width ? { width: data.width, height: data.height } : {})
+      kept.push({ path, image: f.kind === 'image' })
+    } catch (e) {
+      kept.push({ name: f.name, failed: e.message })
+    }
+  }
+  return kept
+}
+
+/** What the agent is told about the files kept from a message. */
+function attachmentNote(kept) {
+  const saved = kept.filter((k) => k.path)
+  const failed = kept.filter((k) => k.failed)
+  let note = ''
+  if (saved.length)
+    note +=
+      '\n\nThe user attached ' +
+      (saved.length === 1 ? 'a file' : saved.length + ' files') +
+      ' to this message, saved in the project:\n' +
+      saved.map((k) => '- ' + k.path + (k.image ? ' (picture, shown above)' : '')).join('\n') +
+      '\nIf one belongs in the game (art, sound, a level, data), copy it into place with copy_file, such as into assets/, rather than using it from .mirg/: files there are not shared with the game.'
+  if (failed.length) note += '\n\n(' + failed.map((k) => k.name + ' could not be kept: ' + k.failed).join(' ') + ')'
+  return note
+}
+
+/** A picture the agent saw (a screenshot), shown on its line in the chat. Only the latest few are kept, to spare the browser's storage. */
+function keepShot(item, url) {
+  item.shot = url
+  const withShots = chat().items.filter((i) => i.kind === 'tool' && i.shot)
+  for (const old of withShots.slice(0, Math.max(0, withShots.length - 6))) {
+    delete old.shot
+    refresh(old)
+  }
+  renderCover()
+}
+
 function renderPending() {
-  const box = $('pending')
-  box.innerHTML = ''
+  // The files wait under whichever box is on screen: the start page's or the chat's.
+  for (const id of ['pending', 'start-pending']) {
+    $(id).innerHTML = ''
+    $(id).hidden = true
+  }
+  const box = $('start').hidden ? $('pending') : $('start-pending')
   box.hidden = !pendingFiles.length
   pendingFiles.forEach((p, i) => {
     const wrap = document.createElement('div')
@@ -3634,10 +4482,31 @@ function renderPending() {
 }
 
 $('attach').onclick = () => $('attach-input').click()
+$('start-attach').onclick = () => $('attach-input').click()
 $('attach-input').onchange = (e) => {
   attach(e.target.files || [])
   e.target.value = ''
 }
+$('start-text').addEventListener('paste', (e) => {
+  const files = [...((e.clipboardData && e.clipboardData.files) || [])]
+  if (!files.length) return
+  e.preventDefault()
+  attach(files)
+})
+$('start-form').addEventListener('dragover', (e) => {
+  if (!hasFiles(e)) return
+  e.preventDefault()
+  $('start-form').classList.add('dropping')
+})
+$('start-form').addEventListener('dragleave', (e) => {
+  if (!$('start-form').contains(e.relatedTarget)) $('start-form').classList.remove('dropping')
+})
+$('start-form').addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return
+  e.preventDefault()
+  $('start-form').classList.remove('dropping')
+  attach(e.dataTransfer.files)
+})
 $('input').addEventListener('paste', (e) => {
   const files = [...((e.clipboardData && e.clipboardData.files) || [])]
   if (!files.length) return
@@ -3885,7 +4754,9 @@ function renderFiles(focus) {
   const pic = shownFile && made[shownFile]
   if (!dirty)
     $('source').value = pic
-      ? (pic.width ? 'A picture, ' + pic.width + ' x ' + pic.height + ' pixels, ' : 'A 3D model, ') + kb(assetSize(pic)) + '.\nThe agent made it; the code uses it as "' + shownFile + '".'
+      ? isAttachment(shownFile)
+        ? 'A file you attached (' + assetLabel(pic) + ').\nThe agent can copy it into the game; it is not shared with it from here.'
+        : 'A ' + assetLabel(pic).replace(/, /, ' (').replace(/$/, ')') + '.\nThe code uses it as "' + shownFile + '".'
       : shownFile
         ? project.files[shownFile]
         : ''
@@ -3996,7 +4867,7 @@ function zip(files) {
 $('download').onclick = () => {
   if (!project || !Object.keys(project.files).length) return alert('There are no files to download yet.')
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(zip(Object.assign({}, project.files, assetFiles(project))))
+  a.href = URL.createObjectURL(zip(Object.assign({}, project.files, assetFiles(project, true))))
   a.download = (project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'game') + '.zip'
   document.body.appendChild(a)
   a.click()
@@ -4007,6 +4878,7 @@ $('download').onclick = () => {
 function showTab(tab) {
   document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab))
   $('game-wrap').hidden = tab !== 'game'
+  $('console').hidden = tab !== 'game'
   $('code').hidden = tab !== 'code'
   if (tab === 'code') renderFiles()
   if (tab === 'game') fitDevice()
@@ -4048,6 +4920,7 @@ async function showStart() {
   setDirty(false)
   $('studio').hidden = true
   $('start').hidden = false
+  renderPending()
   clearInterval(commentsTimer)
   document.title = appsOn() ? 'Make anything in your browser · Mirg' : 'Make a game in your browser · Mirg'
   const all = (await myGames()).sort((a, b) => b.updated - a.updated)
@@ -4395,6 +5268,8 @@ async function route() {
     document.title = project.name + ' · Mirg'
     renderPickers()
     fitDevice()
+    // The preview device was changed in Settings: the game's page learns it as it loads.
+    if (frame && frame.dataset.device !== JSON.stringify(deviceInfo())) runGame()
     return
   }
   const p = (await myGames()).find((x) => x.id === id[1])
@@ -4444,7 +5319,9 @@ function showSettings() {
   fill($('pref-model'), MODELS, model, (m) => m.label + ' · ' + m.hint)
   fill($('pref-effort'), EFFORTS, settings.effort, (e) => e.label + ' · ' + e.hint)
   $('pref-effort').disabled = !hasEffort(model)
-  $('pref-device').value = settings.device
+  fill($('pref-testing'), TESTING, settings.playtest, (t) => t.label + ' · ' + t.hint)
+  renderDevicePicker()
+  $('pref-model-always').checked = Boolean(settings.modelAlways)
   myGames()
     .then((all) => {
       const shared = all.filter((p) => p.share).length
@@ -4564,8 +5441,15 @@ $('pref-effort').onchange = (e) => {
   settings.effort = e.target.value
   keepSettings()
 }
-$('pref-device').onchange = (e) => {
-  settings.device = e.target.value
+$('pref-device').onchange = (e) => setDevice(e.target.value, settings.landscape)
+$('pref-landscape').onchange = (e) => setDevice(settings.device, e.target.checked)
+$('pref-testing').onchange = (e) => {
+  settings.playtest = e.target.value
+  keepSettings()
+  renderPickers()
+}
+$('pref-model-always').onchange = (e) => {
+  settings.modelAlways = e.target.checked
   keepSettings()
 }
 
@@ -4604,11 +5488,13 @@ async function startGame(text) {
     }
   }
   if (!me) await refreshMe()
+  // Files attached on the start page go with the first message, as in the app.
+  const files = pendingFiles
   const p = blankProject(text.split(/\s+/).slice(0, 6).join(' ').replace(/[.,!?]+$/, '') || (appsOn() ? 'My project' : 'My game'))
   await db.put(p).catch(() => undefined)
   history.pushState(null, '', '#g=' + p.id)
   openProject(p)
-  agent(text)
+  agent(text, files)
 }
 
 $('start-form').onsubmit = (e) => {
@@ -4979,6 +5865,7 @@ $('share').onclick = async () => {
   $('share-progress').textContent = ''
   const shared = project.share
   $('share-link').hidden = !shared
+  renderShareMore()
   if (shared) {
     $('share-url').value = shared.url
     $('share-open').href = shared.url
@@ -5046,6 +5933,81 @@ $('share-kind').onchange = () => {
   showShareKind()
 }
 $('share-close').onclick = () => $('sharebox').close()
+
+/** What the "Make it work on phones" button asks the agent to do (as in the app). */
+const PHONE_REQUEST =
+  'Make this game work well on phones, because people will open its share link on one. Keep the keyboard and mouse controls, and add touch controls that suit this game (tap, swipe or large on-screen buttons that show only on touch devices). Fill the screen, handle rotation, keep important things clear of the notch, and start sound on the first touch. Check it in the phone preview with touch input. When it works, remind me to press "Update shared game" in the Share window so the link gets the new version, and to tick "It works on phones" there so it shows in the Mirg Games iPhone app.'
+
+/** Whether a game uses Mirg's leaderboards (the MirgScores helper). */
+const usesLeaderboards = (p) => Object.keys(p.files).some((f) => /\.(html?|m?js)$/i.test(f) && p.files[f].includes('MirgScores'))
+
+/** The Share window's extras, as in the app: make it work on phones, reset the leaderboards, stop sharing. */
+function renderShareMore() {
+  const p = project
+  const isApp = kindOf(p) === 'app'
+  $('share-phones-row').hidden = isApp
+  $('share-reset-row').hidden = !(p.share && usesLeaderboards(p))
+  $('share-reset-note').textContent = 'This game has public leaderboards.'
+  $('share-reset-cancel').hidden = true
+  $('share-reset').textContent = 'Reset leaderboards'
+  $('share-reset').classList.remove('danger')
+  delete $('share-reset').dataset.sure
+  $('share-stop').hidden = !p.share
+}
+$('share-phones').onclick = () => {
+  $('sharebox').close()
+  if (running) {
+    queue.push({ text: PHONE_REQUEST, files: [] })
+    renderQueue()
+  } else agent(PHONE_REQUEST)
+}
+$('share-reset').onclick = async () => {
+  const b = $('share-reset')
+  const p = project
+  if (!p.share) return
+  // Asked once more first, since it cannot be undone.
+  if (!b.dataset.sure) {
+    b.dataset.sure = '1'
+    b.classList.add('danger')
+    $('share-reset-note').textContent = 'This removes every score for good.'
+    $('share-reset-cancel').hidden = false
+    return
+  }
+  b.disabled = true
+  try {
+    await call('POST', '/share/scores/reset', { slug: p.share.slug })
+    renderShareMore()
+    $('share-reset-note').textContent = 'The leaderboards are empty again.'
+  } catch (e) {
+    renderShareMore()
+    $('share-reset-note').textContent = e.message
+  } finally {
+    b.disabled = false
+  }
+}
+$('share-reset-cancel').onclick = () => renderShareMore()
+$('share-stop').onclick = async () => {
+  const p = project
+  if (!p.share) return
+  if (!confirm('Stop sharing "' + (titleOf(p.files) || p.name) + '"? The link stops working and it comes off mirg.ai. It stays here, and you can share it again (with a new link).')) return
+  $('share-stop').disabled = true
+  $('share-error').hidden = true
+  try {
+    await call('DELETE', '/share/' + encodeURIComponent(p.share.slug))
+    p.share = null
+    save()
+    $('share-link').hidden = true
+    $('share-progress').textContent = 'Stopped sharing. The link no longer works.'
+    showShareKind()
+    renderShareMore()
+    showCommentsButton()
+  } catch (e) {
+    $('share-error').textContent = e.message
+    $('share-error').hidden = false
+  } finally {
+    $('share-stop').disabled = false
+  }
+}
 $('share-copy').onclick = () => {
   navigator.clipboard && navigator.clipboard.writeText($('share-url').value).catch(() => undefined)
   $('share-url').select()
@@ -5111,6 +6073,7 @@ $('share-form').onsubmit = async (e) => {
     p.share = Object.assign({ slug: start.slug, url: start.url }, opts)
     if (project === p) checkComments()
     save()
+    renderShareMore()
     $('share-progress').textContent = 'Shared. Anyone with this link can play it:'
     $('share-url').value = start.url
     $('share-open').href = start.url
@@ -5185,5 +6148,34 @@ window.__mirgCreate = {
     openProject(p)
     return p
   },
-  addItem
+  addItem,
+  lineDiff,
+  agent,
+  attach,
+  keepAttachments,
+  attachmentNote,
+  setDevice,
+  deviceInfo,
+  describeDevice,
+  testingNote,
+  compactAt,
+  systemFor,
+  putAsset,
+  renderPickers,
+  TOOLS,
+  ADAPTERS,
+  DEVICES,
+  TESTING,
+  MAX_ROUNDS,
+  MAX_FILES_PER_MESSAGE,
+  MAX_ATTACH_BYTES,
+  get settings() {
+    return settings
+  },
+  get pendingFiles() {
+    return pendingFiles
+  },
+  get running() {
+    return Boolean(running)
+  }
 }

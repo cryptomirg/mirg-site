@@ -1531,6 +1531,9 @@ async function showGameForAgent() {
     setTimeout(r, 100)
   })
 }
+/** What the AI is told instead of a picture or a play-through while the Mirg tab is in the background. */
+const HIDDEN_PLAY =
+  'The Mirg tab is in the background right now, so the browser has paused the game: it cannot be looked at or played until the person comes back to the tab. Do not keep trying. Check what you need by reading state with game_eval and the console with game_logs, finish the change, and tell the person what to try when they are back.'
 /** Said to the AI when the Mirg tab is in the background: the browser pauses the game there. */
 function backgroundNote() {
   return document.hidden ? ' The Mirg tab is in the background right now, so the browser has paused the game: this shows it as it was, and moving or timing-based play will not advance until the person comes back. Check what you can by reading state with game_eval.' : ''
@@ -2408,12 +2411,16 @@ async function runTool(name, input, progress) {
       }
     }
     case 'game_screenshot': {
+      // A tab in the background has its game paused and its timers slowed to about once a minute, so
+      // waiting on a picture there costs minutes for nothing. Say so at once instead.
+      if (document.hidden) return { text: HIDDEN_PLAY + recentErrors(), title: 'Looked at the game: paused in the background', bad: true }
       const shot = await gameShot()
       const text = 'Screenshot of the game (' + shot.width + 'x' + shot.height + '). ' + describeDevice() + '.' + backgroundNote() + recentErrors()
       return { text, title: 'Looked at the game', image: { mediaType: 'image/jpeg', data: shot.data }, shot: shot.url }
     }
     case 'game_input': {
       if (!frame) throw new Error('The game is not running. Call run_game first.')
+      if (document.hidden) return { text: HIDDEN_PLAY + recentErrors(), title: 'Played it: paused in the background', bad: true }
       const steps = Array.isArray(input.actions) ? input.actions : []
       if (!steps.length) throw new Error('actions is empty: give at least one step.')
       if (steps.length > 60) throw new Error('Send at most 60 steps at a time.')

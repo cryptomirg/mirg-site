@@ -1567,6 +1567,98 @@ async function showGameForAgent() {
   })
 }
 /** What the AI is told instead of a picture or a play-through while the Mirg tab is in the background. */
+/**
+ * game_perf: measures how smoothly the game plays on this computer and counts what usually makes a 3D browser game slow.
+ * Runs inside the game page as `(PERF_PROBE)(seconds)`. Identical to PERF_PROBE in src/main/game/perfProbe.ts (the desktop app);
+ * e2e/perfprobe.spec.ts keeps the two the same.
+ */
+const PERF_PROBE = `async function (secs) {
+  var C = { draws: 0, uploads: 0, compiles: 0 }, undo = [], protos = [];
+  if (typeof WebGL2RenderingContext !== 'undefined') protos.push(WebGL2RenderingContext.prototype);
+  if (typeof WebGLRenderingContext !== 'undefined') protos.push(WebGLRenderingContext.prototype);
+  function hook(p, name, key) {
+    var f = p[name]; if (typeof f !== 'function') return;
+    p[name] = function () { C[key]++; return f.apply(this, arguments); };
+    undo.push(function () { p[name] = f; });
+  }
+  protos.forEach(function (p) {
+    ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements'].forEach(function (n) { hook(p, n, 'draws'); });
+    ['texImage2D', 'texSubImage2D', 'texImage3D', 'texSubImage3D'].forEach(function (n) { hook(p, n, 'uploads'); });
+    hook(p, 'linkProgram', 'compiles');
+  });
+  // three.js, if the game uses it: find the renderer and scene (window.__game first, then other globals)
+  var renderer = null, scene = null, seen = 0;
+  function look(o) {
+    if (!o || typeof o !== 'object') return;
+    if (!renderer && o.info && o.info.render && typeof o.getContext === 'function') renderer = o;
+    if (!scene && o.isScene) scene = o;
+  }
+  try {
+    var g = window.__game; look(g);
+    if (g && typeof g === 'object') for (var k in g) { look(g[k]); if (++seen > 300) break; }
+    if (!renderer || !scene) for (var k2 in window) { try { look(window[k2]); } catch (e) {} }
+  } catch (e) {}
+  var tris = 0, autoReset = null;
+  if (renderer) { autoReset = renderer.info.autoReset; renderer.info.autoReset = false; renderer.info.reset(); }
+  var times = [], last = performance.now(), end = last + secs * 1000;
+  await new Promise(function (done) {
+    function f() { var n = performance.now(); times.push(n - last); last = n; if (n < end) requestAnimationFrame(f); else done(); }
+    requestAnimationFrame(f);
+  });
+  if (renderer) { tris = renderer.info.render.triangles; renderer.info.autoReset = autoReset; renderer.info.reset(); }
+  undo.forEach(function (u) { u(); });
+  var n = Math.max(1, times.length), sorted = times.slice().sort(function (a, b) { return a - b; });
+  var total = times.reduce(function (a, b) { return a + b; }, 0);
+  var out = {
+    seconds: secs, fps: Math.round(1000 * n / Math.max(1, total)),
+    slowFrameMs: Math.round(sorted[Math.floor(n * 0.95)] || 0), worstFrameMs: Math.round(sorted[n - 1] || 0),
+    framesOver50ms: times.filter(function (t) { return t > 50; }).length,
+    drawCallsPerFrame: Math.round(C.draws / n), textureUploadsPerFrame: Math.round(C.uploads / n), shadersBuiltWhilePlaying: C.compiles
+  };
+  if (renderer) {
+    out.threejs = { trianglesPerFrame: Math.round(tris / n), shaderPrograms: renderer.info.programs ? renderer.info.programs.length : undefined };
+    if (scene) {
+      var lights = 0, skinned = 0, meshes = 0, transmission = 0, hidden = 0;
+      scene.traverse(function (o) {
+        if (o.isLight && !o.isAmbientLight && !o.isHemisphereLight) lights++;
+        if (o.isMesh) { meshes++; if (o.isSkinnedMesh) skinned++; if (!o.visible) hidden++;
+          [].concat(o.material || []).forEach(function (m) { if (m && m.transmission > 0) transmission++; }); }
+      });
+      out.threejs.lights = lights; out.threejs.meshes = meshes; out.threejs.animatedMeshes = skinned;
+      out.threejs.hiddenMeshesStillInScene = hidden; out.threejs.transmissionMaterials = transmission;
+    }
+  }
+  var tips = [], t = out.threejs || {};
+  if (out.shadersBuiltWhilePlaying > 0) tips.push(out.shadersBuiltWhilePlaying + ' shaders were built while playing, and each one freezes the game: never switch a light\\'s visible or castShadow during play (set its intensity to 0), and call renderer.compile(scene, camera) once after loading with everything that will appear.');
+  if (out.drawCallsPerFrame > 400) tips.push(out.drawCallsPerFrame + ' draw calls a frame (aim for under 300): instance or merge repeated meshes, and take far-away or hidden groups out of the scene.');
+  if (t.lights > 8) tips.push(t.lights + ' real lights (aim for 8 or fewer): fake the rest with glowing materials and sprites.');
+  if (out.textureUploadsPerFrame > 20) tips.push(out.textureUploadsPerFrame + ' texture uploads a frame: share one skeleton per animated character, animate far characters less often, and update canvas textures only when they change.');
+  if (t.trianglesPerFrame > 2000000) tips.push(Math.round(t.trianglesPerFrame / 1000) + 'K triangles a frame (aim for under 1.5M): use simpler models far away and fewer detailed characters.');
+  if (t.transmissionMaterials > 0) tips.push('A transmission material redraws the whole scene every frame: use a plain transparent material instead.');
+  if (t.animatedMeshes > 120) tips.push(t.animatedMeshes + ' animated meshes: keep animated characters to a few dozen.');
+  if (t.hiddenMeshesStillInScene > 300) tips.push(t.hiddenMeshesStillInScene + ' hidden meshes are still in the scene and still cost work every frame: remove groups you are not showing.');
+  if (out.worstFrameMs > 150) tips.push('The worst frame took ' + out.worstFrameMs + ' ms, a visible freeze.');
+  out.verdict = out.fps < 40 || out.worstFrameMs > 200 || out.shadersBuiltWhilePlaying > 0 ? 'slow' : tips.length ? 'smooth here, but over budget for slower computers' : 'smooth';
+  out.tips = tips;
+  return out;
+}`
+
+/** One short paragraph for the agent from the probe's result (same as describePerf in src/main/game/perfProbe.ts). */
+function describePerf(r) {
+  const t = r.threejs || {}
+  const parts = [
+    `${r.fps} fps over ${r.seconds}s on this computer (95% of frames under ${r.slowFrameMs} ms, worst ${r.worstFrameMs} ms, ${r.framesOver50ms} frames over 50 ms)`,
+    `${r.drawCallsPerFrame} draw calls and ${r.textureUploadsPerFrame} texture uploads a frame, ${r.shadersBuiltWhilePlaying} shaders built while playing`
+  ]
+  if (r.threejs) parts.push(`three.js: ${Math.round((t.trianglesPerFrame || 0) / 1000)}K triangles a frame, ${t.lights ?? '?'} lights, ${t.meshes ?? '?'} meshes (${t.animatedMeshes ?? 0} animated)`)
+  const tips = r.tips || []
+  return (
+    `Speed: ${r.verdict}. ` + parts.join('; ') + '.' +
+    (tips.length ? '\nFix:\n- ' + tips.join('\n- ') : '') +
+    "\nThis measures this person's computer; many players have slower school laptops and Windows PCs, so keep to the budgets even when the frame rate here is fine. Measure while actually playing (start the game first), not on a title screen."
+  )
+}
+
 const HIDDEN_PLAY =
   'The Mirg tab is in the background right now, so the browser has paused the game: it cannot be looked at or played until the person comes back to the tab. Do not keep trying. Check what you need by reading state with game_eval and the console with game_logs, finish the change, and tell the person what to try when they are back.'
 /** Said to the AI when the Mirg tab is in the background: the browser pauses the game there. */
@@ -2171,6 +2263,16 @@ const TOOLS = [
     }
   },
   {
+    name: 'game_perf',
+    description:
+      'Measure how smoothly the running game plays on this computer for a few seconds: frame rate, freezes, draw calls, texture uploads and shaders built mid-game, and for three.js games triangles, lights and meshes. ' +
+      'It says what to fix. Use it for 3D games after building them or after a big change, while actually playing (start the game first with game_input), not on a title screen. It costs little; run it once, and once more after fixing what it found.',
+    input_schema: {
+      type: 'object',
+      properties: { seconds: { type: 'number', description: 'How long to measure, 2 to 8 seconds (default 4).' } }
+    }
+  },
+  {
     name: 'game_device',
     description:
       'Choose what the Game tab previews the game as: the computer (fills the tab, mouse and keyboard) or a phone or tablet (its screen size, touch events instead of mouse events, a mobile user agent). ' +
@@ -2520,6 +2622,21 @@ async function runTool(name, input, progress) {
       const value = String(reply.value)
       return { text: clip(value, 12000), title: 'Checked the game', detail: code + '\n\n→ ' + clip(value, 2000) }
     }
+    case 'game_perf': {
+      if (!frame) throw new Error('The game is not running. Call run_game first.')
+      if (document.hidden) return { text: HIDDEN_PLAY, title: 'Checked the speed: paused in the background', bad: true }
+      const secs = Math.max(2, Math.min(8, Math.round(Number(input.seconds) || 4)))
+      const reply = await ask({ type: 'eval', code: '(' + PERF_PROBE + ')(' + secs + ')' }, (secs + 8) * 1000)
+      if (!reply.ok) throw new Error('Could not measure the speed: ' + clip(String(reply.value), 500))
+      let r
+      try {
+        r = typeof reply.value === 'string' ? JSON.parse(reply.value) : reply.value
+      } catch (e) {
+        throw new Error('Could not measure the speed: ' + clip(String(reply.value), 500))
+      }
+      const text = describePerf(r)
+      return { text, title: 'Checked the speed: ' + r.fps + ' fps' + (r.verdict === 'slow' ? ', slow' : ''), detail: text, bad: r.verdict === 'slow' }
+    }
     case 'game_device': {
       const preset = DEVICES.find((d) => d.id === input.device)
       if (!preset) throw new Error('Unknown device "' + input.device + '". Use ' + DEVICES.map((d) => d.id).join(', ') + '.')
@@ -2622,6 +2739,7 @@ function toolLabel(name) {
       game_screenshot: 'Looking at the game',
       game_input: 'Playing the game',
       game_eval: 'Checking the game',
+      game_perf: 'Checking the speed',
       game_device: 'Switching the preview',
       view_image: 'Looking at a picture',
       make_picture: 'Making a picture',
@@ -2870,7 +2988,7 @@ function deviceNote() {
  */
 function testingNote() {
   if (settings.playtest === 'quick')
-    return '\n\n[Testing mode: Quick, set by the user to save time and usage. After building or changing it, run it, take one game_screenshot and check the console: one short check. Play it with game_input and game_eval only for a big new system (physics, levels, saving, enemies), or when something looks broken or the user asks.]'
+    return '\n\n[Testing mode: Quick, set by the user to save time and usage. After building or changing it, run it, take one game_screenshot and check the console: one short check. Play it with game_input and game_eval only for a big new system (physics, levels, saving, enemies), or when something looks broken or the user asks. For a 3D game, also run game_perf once after a big change.]'
   if (settings.playtest === 'off')
     return '\n\n[Testing mode: Off, set by the user. Do not take screenshots or playtest unless the user asks. After changes, run it and fix any errors it reports, then tell the user it is ready for them to try.]'
   return ''
@@ -2884,6 +3002,7 @@ const LIBRARY_ART =
   'For realistic or detailed art, look in the Mirg Library first: library_search and library_add give you real-world HDRI skies and lighting, PBR textures, 3D models and sounds, CC0 and free (no tokens used), and library_add returns ready-to-use code. ' +
   'Use make_picture, make_3d_model and make_sound only for what the library does not have (a particular character, a logo, a stylised look). ' +
   'Give every realistic 3D scene an HDRI environment (scene.environment) with ACESFilmic tone mapping and MeshStandardMaterial, and add polish with the pmndrs "postprocessing" package or three/addons effects (bloom, SMAA, ambient occlusion). '
+  + "Keep 3D smooth on school laptops and Windows PCs: about 8 real lights at most (fake the rest with glowing materials and sprites); never switch a light's visible or castShadow during play (each change rebuilds every shader and freezes the game; set its intensity to 0 instead); no transmission materials; at most one extra full render of the scene, such as a single reflection at reduced size; give each animated character one shared skeleton, keep animated characters to a few dozen and animate far ones less often; take hidden or far-away groups out of the scene rather than only hiding them; instance or merge repeated static meshes; call renderer.compile once after loading, with everything that will appear; and when the frame rate is low, turn effects off before lowering the resolution. "
 const GAME_ART =
   LIBRARY_ART +
   'Draw simple things in code (canvas shapes, SVG, 3D geometry and materials, particles). For art that matters to how the game looks (characters, enemies, items, backgrounds, tiles, a title screen), make_picture makes a real picture for about 3K of the user\'s tokens, at most ' + PICTURES_PER_MESSAGE + ' per message: give every picture in a game the same style words, use transparent_background for anything drawn over the scene, and set max_size to about the size it is shown at. ' +
@@ -2908,6 +3027,7 @@ If the user asks for Godot, Unity, Unreal, Roblox, Minecraft mods, pygame or a n
 The loop is: build, run, look, play, fix.
 - After changing the game, call run_game and then game_screenshot to see what actually rendered. A blank or wrong screen and console errors are yours to fix before you report back.
 - Verify behaviour, not just rendering. Use game_input to play (move, jump, shoot, click or tap the buttons) and game_eval to read exact state such as positions, score or entity counts. To make that possible, expose the game's live state on a global in games you write, e.g. window.__game = { player, enemies, score, state }.
+- For a 3D game, after building it or after a big change, start playing and call game_perf once: it measures the frame rate on this computer and counts draw calls, lights, triangles and shaders built mid-game, and says what to fix. If it says slow or names a budget the game breaks, fix that and measure once more. It is cheap, but skip it for small changes and for 2D games.
 - Do several things per step: every reply re-reads the whole conversation, so the number of steps is what the user pays for most. You can call several tools in one reply and they run in the order you list them, so check in one reply with run_game, game_screenshot, game_input and game_eval together. Split into separate steps only when the next action really depends on what the last one showed.
 - Write all the files of a small game in one reply. A single reply must not write more than about 300 lines of code in total, thinking included in its length: a longer reply is cut off and the user pays for it without getting anything. For a bigger game, split the code into modules of up to about 200 lines and write one per reply; write a longer file in parts (write_file with the first part, then append_file in the following replies).
 - Plan briefly before writing code: the plan is not shown to the user and counts toward the reply's length.

@@ -1416,6 +1416,28 @@ a {
   color: var(--text);
   font-size: 13px;
 }
+/* After a bought pack runs out, and when picking $20 or more of tokens: what Pro gives instead. */
+.limit-pro {
+  margin-bottom: 10px;
+  color: var(--text);
+  font-weight: 600;
+}
+.pro-nudge {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent, #7c6cff);
+  border-radius: 10px;
+}
+.pro-nudge p {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--text);
+}
+.pro-nudge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
 /* Mute game and Restart game side by side in the game's toolbar; just "Mute" and "Restart" on phones. */
 .tabs .linklike {

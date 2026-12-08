@@ -497,13 +497,13 @@ async function renderAccountSettings() {
           } catch (e) {
             alert(e.message)
           }
-        })
+        }, () => billing('/billing/checkout?plan=pro'))
       )
     }
     if (me.plan === 'free') {
       const plans = add('', 'plans')
       for (const [kind, name, price, what] of [
-        ['pro', 'Pro', me.offer ? me.offer.firstMonth + ' first month, then $20 / month' : '$20 / month', 'For regular game-making: no waiting for more usage, and Claude Opus by default'],
+        ['pro', 'Pro', me.offer ? me.offer.firstMonth + ' first month, then $20 / month' : '$20 / month', 'For regular game-making: fills back up every month, and Claude Opus by default'],
         ['max', 'Max', '$100 / month', "For big projects and heavy use: over 4 times Pro's usage"]
       ]) {
         const b = document.createElement('button')
@@ -4085,7 +4085,8 @@ async function agent(text, files) {
         // Kept with the message, so that once this time has passed its buttons give way to a note.
         refreshMe()
           .then(() => {
-            if (me && me.plan === 'free' && me.periodEnd) shown.backAt = me.periodEnd
+            // Only when the message says free time comes back (the free plan is given once now: then it never does).
+            if (me && me.plan === 'free' && me.periodEnd && /comes back in/i.test(e.message)) shown.backAt = me.periodEnd
             refresh(shown)
           })
           .catch(() => undefined)
@@ -4464,16 +4465,46 @@ function creditsLabel(dollars) {
 }
 // The credit buttons: $5, $20, and "Custom amount", which opens a box for any whole amount from $5.
 // `buy(dollars)` is called with the amount picked; `prefix` starts each label ("Add ").
-function creditPicker(prefix, buy) {
+// `pro()`, when given, starts Pro's checkout: on the free plan, picking $20 or more first shows that for
+// the same $20 Pro gives more tokens, every month.
+function creditPicker(prefix, buy, pro) {
   const box = document.createElement('div')
   box.className = 'limit-amounts'
   const buttons = []
+  const nudge = document.createElement('div')
+  nudge.className = 'pro-nudge'
+  nudge.hidden = true
+  const pick = (dollars) => {
+    const proMicros = me && me.tokens && me.tokens.proMicros
+    if (!pro || !me || me.plan !== 'free' || dollars < 20 || !proMicros) return buy(dollars)
+    nudge.textContent = ''
+    const say = document.createElement('p')
+    say.textContent = 'For ' + (dollars === 20 ? 'the same $20' : '$20') + ', Pro gives ' + fmtTokens(mirgTokens(proMicros)) + ' tokens every month' + (dollars === 20 ? ' instead of ' + creditsLabel(20).replace(/^\$20 \((.*)\)$/, '$1') + ' once' : '') + ', and it fills back up each month.'
+    const yes = document.createElement('button')
+    yes.type = 'button'
+    yes.className = 'btn small primary'
+    yes.textContent = 'Get Pro instead, $20/month'
+    yes.onclick = () => pro()
+    const no = document.createElement('button')
+    no.type = 'button'
+    no.className = 'btn small'
+    no.textContent = 'Buy ' + creditsLabel(dollars).replace(/^\$\d+ \((.*) tokens\)$/, '$1') + ' tokens once'
+    no.onclick = () => {
+      nudge.hidden = true
+      buy(dollars)
+    }
+    const actions = document.createElement('div')
+    actions.className = 'pro-nudge-actions'
+    actions.append(yes, no)
+    nudge.append(say, actions)
+    nudge.hidden = false
+  }
   for (const dollars of CREDIT_AMOUNTS) {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'btn small'
     b.textContent = prefix + creditsLabel(dollars)
-    b.onclick = () => buy(dollars)
+    b.onclick = () => pick(dollars)
     buttons.push(b)
     box.appendChild(b)
   }
@@ -4507,7 +4538,7 @@ function creditPicker(prefix, buy) {
     go.textContent = okAmount ? 'Add ' + creditsLabel(d) : 'From $' + min + ' to $' + max
   }
   input.oninput = label
-  go.onclick = () => buy(Math.floor(Number(input.value)))
+  go.onclick = () => pick(Math.floor(Number(input.value)))
   input.onkeydown = (e) => {
     if (e.key === 'Enter' && !go.disabled) go.click()
   }
@@ -4521,7 +4552,7 @@ function creditPicker(prefix, buy) {
   }
   own.append(dollarSign, input, go)
   const wrap = document.createElement('div')
-  wrap.append(box, own)
+  wrap.append(box, own, nudge)
   wrap.buttons = buttons.concat(go)
   return wrap
 }
@@ -4549,7 +4580,7 @@ function freeLimitActions(text, item) {
   const box = document.createElement('div')
   box.className = 'limit-actions'
   // An old limit message whose free time has since come back: no buttons to pay or be reminded.
-  if (item && item.backAt && Date.parse(item.backAt) <= Date.now()) {
+  if (item && item.backAt && /comes back in/i.test(text) && Date.parse(item.backAt) <= Date.now()) {
     const over = document.createElement('div')
     over.className = 'limit-when'
     over.textContent = 'Your free building time came back at ' + new Date(item.backAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '. Send a message to keep building.'
@@ -4586,37 +4617,8 @@ function freeLimitActions(text, item) {
     when.textContent = 'Your free building time is back at ' + back.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '.'
     box.appendChild(when)
   }
-  // Credits: pick an amount, pay once. Shown on every plan.
-  const amounts = creditPicker('', async (dollars) => {
-    const tab = window.open('', '_blank')
-    busy(true)
-    say('')
-    try {
-      await buyCredits(dollars, tab)
-      say('Checkout opened in a new tab. After paying, come back here: your credits show within a minute.')
-    } catch (e) {
-      say(e.message)
-    } finally {
-      busy(false)
-    }
-  })
-  amounts.hidden = true
-  buttons.push(...amounts.buttons)
-  const credits = button('Add credits', 'btn small' + (me && me.plan !== 'free' ? ' primary' : ''), () => {
-    amounts.hidden = !amounts.hidden
-    credits.setAttribute('aria-expanded', String(!amounts.hidden))
-  })
-  credits.setAttribute('aria-expanded', 'false')
-  if (me && me.plan !== 'free') {
-    const compare = document.createElement('a')
-    compare.href = '#settings'
-    compare.className = 'limit-link'
-    compare.textContent = 'Plans and billing'
-    row.appendChild(compare)
-    box.append(row, amounts, note)
-    return box
-  }
-  button('Upgrade to Pro, $20/month (better deal)', 'btn small primary', async () => {
+  // Pro's checkout, from the Pro button or from the $20 nudge.
+  const goPro = async () => {
     call('POST', '/track', { kind: 'upgrade_click' }).catch(() => undefined)
     // Opened now, while the click still counts, so the browser does not block it as a pop-up.
     const tab = window.open('', '_blank')
@@ -4634,7 +4636,48 @@ function freeLimitActions(text, item) {
     } finally {
       busy(false)
     }
+  }
+  // Credits: pick an amount, pay once. Shown on every plan.
+  const amounts = creditPicker('', async (dollars) => {
+    const tab = window.open('', '_blank')
+    busy(true)
+    say('')
+    try {
+      await buyCredits(dollars, tab)
+      say('Checkout opened in a new tab. After paying, come back here: your credits show within a minute.')
+    } catch (e) {
+      say(e.message)
+    } finally {
+      busy(false)
+    }
+  }, me && me.plan === 'free' ? goPro : null)
+  amounts.hidden = true
+  buttons.push(...amounts.buttons)
+  const credits = button('Add credits', 'btn small' + (me && me.plan !== 'free' ? ' primary' : ''), () => {
+    amounts.hidden = !amounts.hidden
+    credits.setAttribute('aria-expanded', String(!amounts.hidden))
   })
+  credits.setAttribute('aria-expanded', 'false')
+  if (me && me.plan !== 'free') {
+    const compare = document.createElement('a')
+    compare.href = '#settings'
+    compare.className = 'limit-link'
+    compare.textContent = 'Plans and billing'
+    row.appendChild(compare)
+    box.append(row, amounts, note)
+    return box
+  }
+  // Bought tokens before and ran out of them: Pro comes first, since they have shown they will pay.
+  const packDone = !!(me && me.credits && me.credits.bought)
+  const proButton = button(packDone ? 'Get Pro: ' + planTokens('pro').replace(/ a month\. $/, '') + ' every month, $20/month' : 'Upgrade to Pro, $20/month (better deal)', 'btn small primary', goPro)
+  if (packDone) {
+    row.insertBefore(proButton, credits)
+    credits.textContent = 'Add more tokens'
+    const lead = document.createElement('div')
+    lead.className = 'limit-pro'
+    lead.textContent = "You've used the tokens you bought. Pro gives " + planTokens('pro').replace(/ a month\. $/, '') + ' every month, more than a $20 pack, and it fills back up each month.'
+    box.appendChild(lead)
+  }
   if (/comes back in/i.test(text)) {
     const remind = button("Email me when it's back", 'btn small', async () => {
       busy(true)

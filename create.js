@@ -471,7 +471,9 @@ async function renderAccountSettings() {
     const of = freeOnce ? me.free.totalMicros : me.allowanceMicros
     const pct = of > 0 ? Math.min(100, Math.round((used / of) * 100)) : 0
     const resets = freeOnce || !me.periodEnd ? '' : ' · resets ' + new Date(me.periodEnd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-    add('<div class="usage-bar"><span style="width:' + pct + '%"></span></div><div class="fine usage-line"><span>' + fmtTokens(mirgTokens(used)) + ' of ' + fmtTokens(mirgTokens(of)) + (freeOnce ? ' free tokens used' : ' tokens used this period') + '</span><span>' + (pct >= 100 ? 'All' : pct + '%') + ' of your plan' + resets + '</span></div>', 'usage')
+    // A paywall test: no free tokens, so no bar, just what starts building.
+    if (me.paywall) add('Building on Mirg starts with Pro (2M tokens every month) or credits. Pick one below to start.', 'fine free-total')
+    else add('<div class="usage-bar"><span style="width:' + pct + '%"></span></div><div class="fine usage-line"><span>' + fmtTokens(mirgTokens(used)) + ' of ' + fmtTokens(mirgTokens(of)) + (freeOnce ? ' free tokens used' : ' tokens used this period') + '</span><span>' + (pct >= 100 ? 'All' : pct + '%') + ' of your plan' + resets + '</span></div>', 'usage')
     if (freeOnce) add(pct >= 100 ? 'Your free tokens are used. Add tokens or upgrade to keep building.' : 'Free tokens are given once. When they are used, add tokens or upgrade to keep building.', 'fine free-total')
     if (me.gift) add('Your ' + (PLAN_NAMES[me.plan] || '') + ' plan is a gift until ' + new Date(me.gift.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + '.', 'fine')
     if (me.bonus && me.bonus.leftMicros > 0) add('Includes ' + fmtTokens(mirgTokens(me.bonus.micros)) + ' free tokens' + (me.bonus.until ? ', until ' + new Date(me.bonus.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '') + '.', 'fine')
@@ -669,7 +671,7 @@ function signIn() {
     $('signin-google-row').hidden = false
     $('signin-code').required = false
     $('signin-go').textContent = 'Email me a code'
-    $('signin-note').textContent = 'Free to try. Same account as the Mirg app.'
+    $('signin-note').textContent = window.mirgPaywall ? 'Building starts at $5. Same account as the Mirg app.' : 'Free to try. Same account as the Mirg app.'
     setTimeout(() => $('email').focus(), 0)
   }
   const showCode = () => {
@@ -720,7 +722,7 @@ function signIn() {
       } catch (ex) {
         err.textContent = ex.message
         err.hidden = false
-        $('signin-note').textContent = "Free to try. Same account as the Mirg app."
+        $('signin-note').textContent = window.mirgPaywall ? 'Building starts at $5. Same account as the Mirg app.' : 'Free to try. Same account as the Mirg app.'
       } finally {
         $('signin-google').disabled = false
       }
@@ -6127,6 +6129,85 @@ function blankProject(name) {
   return { id: newId(), owner: owner(), name, files: {}, chats: [{ id: chatId, title: 'New chat', messages: [], items: [], updated: Date.now(), contextTokens: 0 }], chatId, updated: Date.now(), share: null }
 }
 
+// The paywall test (see the paywall_test migration): accounts made during it have no free tokens, so
+// Send first opens a pop-up with Pro and credits. The idea they typed waits, and goes out by itself
+// once the plan or credits arrive. Closing it keeps the idea in the box. The server refuses anyway.
+function walled() {
+  return !!(me && me.paywall && me.plan === 'free' && !(me.credits && me.credits.leftMicros > 0) && !(me.bonus && me.bonus.leftMicros > 0))
+}
+let paywallWait = null
+function paywall() {
+  if (paywallWait) return paywallWait
+  const box = $('paywall')
+  const note = $('paywall-note')
+  const say = (text) => {
+    note.textContent = text
+    note.hidden = !text
+  }
+  say('')
+  $('paywall-title').textContent = appsOn() ? 'Your idea is ready to build' : 'Your game is ready to build'
+  const pro = planTokens('pro').replace(/ a month\. $/, '')
+  if (pro) $('paywall-pro-text').textContent = pro + ' every month. Fills back up each month, starts on Claude Opus, cancel any time.'
+  call('POST', '/track', { kind: 'limit_seen' }).catch(() => undefined)
+  paywallWait = new Promise((resolve) => {
+    let timer = null
+    const done = (paid) => {
+      clearInterval(timer)
+      window.removeEventListener('focus', check)
+      box.onclose = null
+      if (box.open) box.close()
+      paywallWait = null
+      resolve(paid)
+    }
+    // After a checkout opens: look for the plan or credits now and then, and as soon as they come back to this tab.
+    const check = async () => {
+      await refreshMe()
+      if (!walled()) done(true)
+    }
+    const watch = () => {
+      if (timer) return
+      timer = setInterval(check, 4000)
+      window.addEventListener('focus', check)
+    }
+    const opened = 'Checkout opened in a new tab. When you have paid, come back here: Mirg starts building on its own.'
+    $('paywall-pro').onclick = async () => {
+      call('POST', '/track', { kind: 'upgrade_click' }).catch(() => undefined)
+      const tab = window.open('', '_blank')
+      say('')
+      try {
+        const { url } = await call('POST', '/billing/checkout?plan=pro')
+        if (!/^https:\/\//.test(url)) throw new Error('The checkout page address was not valid.')
+        if (tab) tab.location.href = url
+        else location.href = url
+        say(opened)
+        watch()
+      } catch (e) {
+        if (tab) tab.close()
+        say(e.message)
+      }
+    }
+    const picker = creditPicker('Add ', async (dollars) => {
+      const tab = window.open('', '_blank')
+      say('')
+      try {
+        await buyCredits(dollars, tab)
+        say(opened)
+        watch()
+      } catch (e) {
+        say(e.message)
+      }
+    }, () => $('paywall-pro').click())
+    $('paywall-credits').replaceChildren(picker)
+    $('paywall-close').onclick = () => done(false)
+    // Escape closes it too. A close event left over from the last time it closed arrives after it is open again: not that.
+    box.onclose = () => {
+      if (!box.open) done(false)
+    }
+    box.showModal()
+  })
+  return paywallWait
+}
+
 async function startGame(text) {
   text = text.trim()
   if (!text) return
@@ -6138,6 +6219,7 @@ async function startGame(text) {
     }
   }
   if (!me) await refreshMe()
+  if (walled() && !(await paywall())) return
   // Files attached on the start page go with the first message, as in the app.
   const files = pendingFiles
   const p = blankProject(text.split(/\s+/).slice(0, 6).join(' ').replace(/[.,!?]+$/, '') || (appsOn() ? 'My project' : 'My game'))
@@ -6242,6 +6324,7 @@ $('composer').onsubmit = async (e) => {
       return
     }
   }
+  if (walled() && !(await paywall())) return
   const c = chat()
   if (c.pendingNote && c.pendingNote.length) {
     text += '\n\n[The user edited ' + [...new Set(c.pendingNote)].join(', ') + ' by hand since your last turn. Read it before changing it.]'

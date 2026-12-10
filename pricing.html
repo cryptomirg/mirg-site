@@ -41,7 +41,7 @@
       <section style="padding-top:20px">
         <div class="wrap">
           <div class="plans">
-            <div class="plan">
+            <div class="plan" data-free-only>
               <h3>Free</h3><div class="price">$0</div>
               <ul><li>100K tokens to try it, once</li><li>Every engine and platform</li><li>Voice input and phone previews</li><li>Starts on Claude Opus; other models selectable</li></ul>
               <a class="btn" data-download="auto" data-keep-text href="/download">Download</a>
@@ -63,7 +63,7 @@
           <div class="faq narrow" style="margin-top:48px">
             <h2>Questions</h2>
             <h3>What counts as usage?</h3>
-            <p>Each time the agent thinks, writes code or looks at what you are making, it uses an AI model, and that has a cost. Mirg counts it in Mirg tokens, which follow that cost: a more capable model uses more tokens for the same work, and a faster, cheaper one fewer. Paid plans include a number of tokens each month; the free plan gives 100K tokens once, enough to try Mirg on a small game or app. Settings shows how many you have used, and each message shows how many it took.</p>
+            <p>Each time the agent thinks, writes code or looks at what you are making, it uses an AI model, and that has a cost. Mirg counts it in Mirg tokens, which follow that cost: a more capable model uses more tokens for the same work, and a faster, cheaper one fewer. Paid plans include a number of tokens each month<span data-free-only>; the free plan gives 100K tokens once, enough to try Mirg on a small game or app</span>. Settings shows how many you have used, and each message shows how many it took.</p>
             <h3>What happens when I run out?</h3>
             <p>The app tells you, and nothing is charged. You can wait for your paid plan to renew, add tokens with a one-time payment ($5 buys 437.5K, and they never expire), or upgrade. On Max you can also turn on extra usage, which charges your card $20 at a time, only up to a monthly limit you pick. It is off unless you turn it on.</p>
             <h3>What about AI inside apps people share?</h3>
@@ -91,6 +91,6 @@
         <span data-version></span>
       </div>
     </footer>
-    <script src="site.js?v=31"></script>
+    <script src="site.js?v=32"></script>
   </body>
 </html>

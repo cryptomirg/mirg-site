@@ -5,6 +5,37 @@
   if (clean !== path && window.history && history.replaceState) history.replaceState(null, '', clean + location.search + location.hash)
 })()
 
+// The paywall test (see the paywall_test migration): while it runs, new accounts get no free tokens,
+// so the pages say what building costs instead of "Free to try". After this moment they go back by
+// themselves; the server's own end (paywall_tests) must match it. create.js reads window.mirgPaywall.
+;(function () {
+  var PAYWALL_UNTIL = '2026-12-17T20:00:00Z'
+  var on = Date.now() < Date.parse(PAYWALL_UNTIL)
+  window.mirgPaywall = on
+  if (!on) return
+  var swap = function (text) {
+    return text
+      .replace(/Free to try on Mac and Windows\./g, 'For Mac and Windows. Building starts at $5.')
+      .replace(/Free to try on Mac\./g, 'For Mac. Building starts at $5.')
+      .replace(/Free to try\./g, 'Building starts at $5.')
+      .replace(/Start free\. You subscribe from inside the app, in Settings, when you want more\./g, 'Start with Pro, or with credits from $5. You pay inside the app, in Settings, or on the web.')
+      .replace(/Start free\./g, 'Start with Pro or credits.')
+  }
+  window.mirgPaywallText = swap
+  var run = function () {
+    document.querySelectorAll('[data-free-only]').forEach(function (el) {
+      el.hidden = true
+    })
+    var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    var node
+    while ((node = walk.nextNode())) {
+      if (/Free to try|Start free/.test(node.nodeValue)) node.nodeValue = swap(node.nodeValue)
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run)
+  else run()
+})()
+
 // Where visitors come from. The page notes the link that brought this visitor (an ad, a TikTok,
 // a post), remembers it in this browser for 30 days, and reports each visit and each press of a
 // Download button to Mirg's server. When the visitor later signs in to the app, the account is
@@ -245,7 +276,8 @@
       }
     })
     document.querySelectorAll('[data-platform-note]').forEach(function (el) {
-      el.textContent = NOTES[platform] || NOTES['mac-arm64']
+      var note = NOTES[platform] || NOTES['mac-arm64']
+      el.textContent = window.mirgPaywallText ? window.mirgPaywallText(note) : note
     })
     document.querySelectorAll('[data-platform="' + platform + '"]').forEach(function (el) {
       el.classList.add('current')

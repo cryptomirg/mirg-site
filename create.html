@@ -13,7 +13,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <link rel="canonical" href="https://mirg.ai/create" />
     <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="create.css?v=35" />
+    <link rel="stylesheet" href="create.css?v=36" />
   </head>
   <body>
     <!-- Start: describe a game, or open one made before. -->
@@ -204,6 +204,28 @@
       </form>
     </dialog>
 
+    <!-- The paywall test: accounts made during it have no free tokens, so Send asks for Pro or credits first (create.js paywall). -->
+    <dialog id="paywall" class="modal paywall-modal" aria-labelledby="paywall-title">
+      <h2 id="paywall-title">Your game is ready to build</h2>
+      <p class="fine">Building on Mirg starts with Pro or credits. Pick one, and Mirg starts on your idea as soon as you've paid.</p>
+      <div class="paywall-plans">
+        <div class="paywall-plan featured">
+          <h3>Pro</h3>
+          <div class="price">$20 <small>/ month</small></div>
+          <p id="paywall-pro-text">2M tokens every month. Fills back up each month, starts on Claude Opus, cancel any time.</p>
+          <button type="button" class="btn primary" id="paywall-pro">Get Pro</button>
+        </div>
+        <div class="paywall-plan">
+          <h3>Credits</h3>
+          <div class="price">From $5</div>
+          <p>Pay once, as you go. They never expire.</p>
+          <div id="paywall-credits"></div>
+        </div>
+      </div>
+      <p class="fine paywall-note" id="paywall-note" hidden></p>
+      <div class="actions"><button type="button" class="btn" id="paywall-close">Not now</button></div>
+    </dialog>
+
     <!-- Settings, for whoever is signed in: account, plan and billing, and building defaults. -->
     <main id="settings" class="settings-page" hidden>
       <header class="bar">
@@ -358,8 +380,8 @@
       <p class="fine" id="help-status" role="status"></p>
     </div>
 
-    <script src="site.js?v=31"></script>
+    <script src="site.js?v=32"></script>
     <script src="apphost.js?v=3"></script>
-    <script type="module" src="create.js?v=50"></script>
+    <script type="module" src="create.js?v=51"></script>
   </body>
 </html>

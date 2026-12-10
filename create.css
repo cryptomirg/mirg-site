@@ -2290,3 +2290,56 @@ select:not([multiple]) {
     max-height: 120px;
   }
 }
+
+/* The paywall test's pop-up: Pro and credits side by side, one above the other on phones. */
+.paywall-modal {
+  width: min(620px, calc(100vw - 32px));
+}
+.paywall-plans {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+}
+.paywall-plan {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.paywall-plan.featured {
+  border-color: var(--text);
+}
+.paywall-plan h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.paywall-plan .price {
+  font-size: 22px;
+  font-weight: 700;
+}
+.paywall-plan .price small {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted, #999);
+}
+.paywall-plan p {
+  margin: 0 0 6px;
+  font-size: 14px;
+  color: var(--muted, #aaa);
+  flex: 1;
+}
+.paywall-plan .limit-amounts {
+  margin-top: 0;
+}
+.paywall-note {
+  margin-top: 12px;
+  color: var(--text);
+}
+@media (max-width: 560px) {
+  .paywall-plans {
+    grid-template-columns: 1fr;
+  }
+}

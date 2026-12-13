@@ -9,7 +9,7 @@
 // so the pages say what building costs instead of "Free to try". After this moment they go back by
 // themselves; the server's own end (paywall_tests) must match it. create.js reads window.mirgPaywall.
 ;(function () {
-  var PAYWALL_UNTIL = '2026-12-17T20:00:00Z'
+  var PAYWALL_UNTIL = '2026-12-13T16:49:49Z'
   var on = Date.now() < Date.parse(PAYWALL_UNTIL)
   window.mirgPaywall = on
   if (!on) return

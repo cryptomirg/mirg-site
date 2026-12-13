@@ -482,6 +482,7 @@
       'claude-fable-5-2': ['anthropic', 'best'],
       'gpt-6-luna': ['openai', 'standard'],
       'gpt-6.2-sol': ['openai', 'smart'],
+      'gpt-6.3-astra': ['openai', 'best'],
       'gpt-6.2-astra': ['openai', 'best'],
       'gemini-3.5-flash-lite': ['gemini', 'standard'],
       'gemini-4-hydrogen': ['gemini', 'smart'],
@@ -491,7 +492,7 @@
     // Dollars per million tokens (input, output), to keep each app within its daily allowance.
     var AI_PRICES = {
       'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20], 'claude-fable-5-2': [8, 40],
-      'gpt-6-luna': [0.1, 0.5], 'gpt-6.2-sol': [2, 10], 'gpt-6.2-astra': [8, 40],
+      'gpt-6-luna': [0.1, 0.5], 'gpt-6.2-sol': [2, 10], 'gpt-6.3-astra': [8, 40], 'gpt-6.2-astra': [8, 40],
       'gemini-3.5-flash-lite': [0.3, 2.5], 'gemini-4-hydrogen': [1.5, 7.5], 'gemini-4-argon': [4, 20], 'gemini-4-carbon': [4, 20]
     }
     function pickModel(a) {

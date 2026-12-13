@@ -325,6 +325,7 @@ async function refreshMe() {
   }
   renderAccount()
   renderUsageWarn()
+  playsPrompt()
 }
 
 // A heads-up above the chat as the plan gets used: at 25, 50, 75 and 90% of it (or of the free
@@ -479,6 +480,8 @@ async function renderAccountSettings() {
     if (me.bonus && me.bonus.leftMicros > 0) add('Includes ' + fmtTokens(mirgTokens(me.bonus.micros)) + ' free tokens' + (me.bonus.until ? ', until ' + new Date(me.bonus.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '') + '.', 'fine')
     // Credits, bought once, on any plan: what is left, and buying more. (Max's extra usage below is
     // the automatic way; this is by hand.)
+    // "No card? Ask a parent": the panel opens under the button that asked for it.
+    const askCredits = askParentSlot()
     if (me.credits && !me.suspended) {
       const box3 = add('', 'credits-box')
       const head = document.createElement('div')
@@ -499,8 +502,9 @@ async function renderAccountSettings() {
           } catch (e) {
             alert(e.message)
           }
-        }, () => billing('/billing/checkout?plan=pro'))
+        }, () => billing('/billing/checkout?plan=pro'), (opener) => askCredits.toggle(opener, CREDIT_AMOUNTS[0]))
       )
+      box3.appendChild(askCredits)
     }
     if (me.plan === 'free') {
       const plans = add('', 'plans')
@@ -516,6 +520,17 @@ async function renderAccountSettings() {
         plans.appendChild(b)
       }
       add('Payment opens in a new tab. After paying, come back here; your plan updates within a minute.', 'fine')
+      if (!me.suspended) {
+        const askPro = askParentSlot()
+        const link = document.createElement('button')
+        link.type = 'button'
+        link.className = 'linklike ask-parent-link'
+        link.textContent = 'No card? Ask a parent to pay'
+        link.setAttribute('aria-expanded', 'false')
+        link.onclick = () => askPro.toggle(link, 'pro')
+        add('').appendChild(link)
+        body.appendChild(askPro)
+      }
     } else if (me.gift && !me.gift.card) {
       // A gifted plan with no card yet: on Max, save one for extra usage; on Pro, move up to Max.
       const row = add('', 'account-row')
@@ -4468,8 +4483,9 @@ function creditsLabel(dollars) {
 // The credit buttons: $5, $20, and "Custom amount", which opens a box for any whole amount from $5.
 // `buy(dollars)` is called with the amount picked; `prefix` starts each label ("Add ").
 // `pro()`, when given, starts Pro's checkout: on the free plan, picking $20 or more first shows that for
-// the same $20 Pro gives more tokens, every month.
-function creditPicker(prefix, buy, pro) {
+// the same $20 Pro gives more tokens, every month. `askParent`, when given, adds "Ask a parent" after
+// them, for someone without a card.
+function creditPicker(prefix, buy, pro, askParent) {
   const box = document.createElement('div')
   box.className = 'limit-amounts'
   const buttons = []
@@ -4516,6 +4532,16 @@ function creditPicker(prefix, buy, pro) {
   custom.textContent = 'Custom amount'
   buttons.push(custom)
   box.appendChild(custom)
+  if (askParent) {
+    const ask = document.createElement('button')
+    ask.type = 'button'
+    ask.className = 'btn small'
+    ask.textContent = 'Ask a parent'
+    ask.setAttribute('aria-expanded', 'false')
+    ask.onclick = () => askParent(ask)
+    buttons.push(ask)
+    box.appendChild(ask)
+  }
   const own = document.createElement('div')
   own.className = 'credit-custom'
   own.hidden = true
@@ -4558,6 +4584,160 @@ function creditPicker(prefix, buy, pro) {
   wrap.buttons = buttons.concat(go)
   return wrap
 }
+// "No card? Ask a parent": someone without a card (often a kid or student) enters a parent's or
+// guardian's email, and Mirg emails them a link to pay for Pro or for credits. Shown inline, like the app.
+// askParentSlot() is where the panel opens; its toggle(opener, what) opens it with Pro or credits
+// picked ('pro', 5 or 20), or closes it when the same button is pressed again.
+function askParentSlot() {
+  const slot = document.createElement('div')
+  slot.className = 'ask-parent-slot'
+  let openedBy = null
+  const close = () => {
+    slot.innerHTML = ''
+    if (openedBy) openedBy.setAttribute('aria-expanded', 'false')
+    const by = openedBy
+    openedBy = null
+    return by
+  }
+  slot.toggle = (opener, what) => {
+    const was = close()
+    if (was === opener) return
+    openedBy = opener
+    opener.setAttribute('aria-expanded', 'true')
+    slot.appendChild(
+      askParentPanel(what, () => {
+        const by = close()
+        if (by && by.isConnected) by.focus()
+      })
+    )
+  }
+  return slot
+}
+
+function askParentPanel(what, onClose) {
+  const free = !me || me.plan === 'free'
+  const panel = document.createElement('div')
+  panel.className = 'ask-parent'
+  panel.setAttribute('role', 'group')
+  panel.setAttribute('aria-label', 'Ask a parent or guardian to pay')
+  const title = document.createElement('div')
+  title.className = 'ask-parent-title'
+  title.textContent = 'Ask a parent or guardian to pay'
+  const intro = document.createElement('p')
+  intro.className = 'fine'
+  intro.textContent = 'Mirg emails them a link to pay. No card needed on your side.'
+  const emailLabel = document.createElement('label')
+  emailLabel.className = 'ask-parent-field'
+  emailLabel.append(document.createTextNode('Their email'))
+  const email = document.createElement('input')
+  email.type = 'email'
+  email.name = 'parent-email'
+  email.maxLength = 254
+  email.autocomplete = 'off'
+  email.placeholder = 'parent@example.com'
+  emailLabel.appendChild(email)
+  // What to ask for: Pro (on the free plan) or credits, each credit amount with the Mirg tokens it buys.
+  const choices = document.createElement('fieldset')
+  choices.className = 'ask-parent-what'
+  const legend = document.createElement('legend')
+  legend.textContent = 'What to ask for'
+  choices.appendChild(legend)
+  const options = (free ? [['pro', 'Pro, $20/month']] : []).concat(CREDIT_AMOUNTS.map((d) => [String(d), 'Credits: ' + creditsLabel(d)]))
+  const picked = String(what === 'pro' && !free ? CREDIT_AMOUNTS[0] : what || (free ? 'pro' : CREDIT_AMOUNTS[0]))
+  for (const [value, text] of options) {
+    const label = document.createElement('label')
+    const radio = document.createElement('input')
+    radio.type = 'radio'
+    radio.name = 'ask-parent-what'
+    radio.value = value
+    radio.checked = value === picked
+    label.append(radio, document.createTextNode(' ' + text))
+    choices.appendChild(label)
+  }
+  const noteLabel = document.createElement('label')
+  noteLabel.className = 'ask-parent-field'
+  const noteHead = document.createElement('span')
+  noteHead.className = 'ask-parent-note-head'
+  const count = document.createElement('span')
+  count.className = 'fine'
+  count.textContent = '0/200'
+  noteHead.append(document.createTextNode('Note (optional)'), count)
+  const note = document.createElement('textarea')
+  note.maxLength = 200
+  note.rows = 2
+  note.placeholder = "e.g. I'm making a game for my science class"
+  note.oninput = () => (count.textContent = note.value.length + '/200')
+  noteLabel.append(noteHead, note)
+  const row = document.createElement('div')
+  row.className = 'ask-parent-buttons'
+  const send = document.createElement('button')
+  send.type = 'button'
+  send.className = 'btn small primary'
+  send.textContent = 'Send'
+  const cancel = document.createElement('button')
+  cancel.type = 'button'
+  cancel.className = 'btn small'
+  cancel.textContent = 'Cancel'
+  cancel.onclick = onClose
+  row.append(send, cancel)
+  const msg = document.createElement('p')
+  msg.className = 'ask-parent-msg'
+  msg.setAttribute('role', 'status')
+  msg.hidden = true
+  const say = (text, error) => {
+    msg.textContent = text
+    msg.classList.toggle('error', Boolean(error))
+    msg.hidden = !text
+  }
+  const form = document.createElement('div')
+  form.className = 'ask-parent-form'
+  form.append(emailLabel, choices, noteLabel, row)
+  send.onclick = async () => {
+    const address = email.value.trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      say("Enter your parent's or guardian's email address.", true)
+      email.focus()
+      return
+    }
+    const choice = (choices.querySelector('input:checked') || {}).value || 'pro'
+    const body = choice === 'pro' ? { email: address, what: 'pro' } : { email: address, what: 'credits', dollars: Number(choice) }
+    const text = note.value.trim().slice(0, 200)
+    if (text) body.note = text
+    send.disabled = cancel.disabled = true
+    say('')
+    try {
+      const out = await call('POST', '/billing/ask-parent', body)
+      form.remove()
+      intro.remove()
+      say('Sent to ' + (out.sentTo || address) + '. When they pay, ' + (body.what === 'pro' ? 'your plan updates' : 'your credits show') + ' here within a minute.')
+      const done = document.createElement('button')
+      done.type = 'button'
+      done.className = 'btn small'
+      done.textContent = 'Done'
+      done.onclick = onClose
+      panel.appendChild(done)
+      done.focus()
+    } catch (e) {
+      say(e.message, true)
+    } finally {
+      send.disabled = cancel.disabled = false
+    }
+  }
+  email.oninput = () => msg.classList.contains('error') && say('')
+  email.onkeydown = (e) => {
+    if (e.key === 'Enter') send.click()
+  }
+  panel.onkeydown = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      onClose()
+    }
+  }
+  panel.append(title, intro, form, msg)
+  setTimeout(() => email.isConnected && email.focus(), 0)
+  return panel
+}
+
 // "2M tokens a month. ": a paid plan's usage in Mirg tokens.
 function planTokens(plan) {
   const t = me && me.tokens
@@ -4639,6 +4819,8 @@ function freeLimitActions(text, item) {
       busy(false)
     }
   }
+  // A parent or guardian pays instead, from a link Mirg emails them.
+  const ask = askParentSlot()
   // Credits: pick an amount, pay once. Shown on every plan.
   const amounts = creditPicker('', async (dollars) => {
     const tab = window.open('', '_blank')
@@ -4652,7 +4834,7 @@ function freeLimitActions(text, item) {
     } finally {
       busy(false)
     }
-  }, me && me.plan === 'free' ? goPro : null)
+  }, me && me.plan === 'free' ? goPro : null, (opener) => ask.toggle(opener, CREDIT_AMOUNTS[0]))
   amounts.hidden = true
   buttons.push(...amounts.buttons)
   const credits = button('Add credits', 'btn small' + (me && me.plan !== 'free' ? ' primary' : ''), () => {
@@ -4666,7 +4848,7 @@ function freeLimitActions(text, item) {
     compare.className = 'limit-link'
     compare.textContent = 'Plans and billing'
     row.appendChild(compare)
-    box.append(row, amounts, note)
+    box.append(row, amounts, ask, note)
     return box
   }
   // Bought tokens before and ran out of them: Pro comes first, since they have shown they will pay.
@@ -4680,6 +4862,8 @@ function freeLimitActions(text, item) {
     lead.textContent = "You've used the tokens you bought. Pro gives " + planTokens('pro').replace(/ a month\. $/, '') + ' every month, more than a $20 pack, and it fills back up each month.'
     box.appendChild(lead)
   }
+  const parent = button('No card? Ask a parent', 'btn small', () => ask.toggle(parent, 'pro'))
+  parent.setAttribute('aria-expanded', 'false')
   if (/comes back in/i.test(text)) {
     const remind = button("Email me when it's back", 'btn small', async () => {
       busy(true)
@@ -4701,7 +4885,7 @@ function freeLimitActions(text, item) {
   compare.className = 'limit-link'
   compare.textContent = 'Compare plans'
   row.appendChild(compare)
-  box.append(row, amounts, note)
+  box.append(row, amounts, ask, note)
   return box
 }
 
@@ -6136,6 +6320,71 @@ function walled() {
   return !!(me && me.paywall && me.plan === 'free' && !(me.credits && me.credits.leftMicros > 0) && !(me.bonus && me.bonus.leftMicros > 0))
 }
 let paywallWait = null
+// "People are playing your game": on the free plan, once their most played game passes one of these
+// play counts, say so once for each (remembered in this browser) and offer Pro, when it means the most.
+const PLAY_MILESTONES = [10, 25, 50, 100, 250, 500, 1000]
+function playsMilestone() {
+  const game = me && me.plan === 'free' && !me.suspended && me.played
+  if (!game) return null
+  const hit = PLAY_MILESTONES.filter((n) => game.plays >= n).pop()
+  if (!hit) return null
+  const key = 'mirg-plays-prompt:' + (me.email || '')
+  let shown = 0
+  try {
+    shown = Number(localStorage.getItem(key)) || 0
+  } catch (e) {}
+  return hit > shown ? { game, hit, key } : null
+}
+function playsPrompt() {
+  const box = $('plays')
+  const due = playsMilestone()
+  // Not in the middle of a build, and never on top of another window.
+  if (!box || !due || running || document.querySelector('dialog[open]')) return
+  try {
+    localStorage.setItem(due.key, String(due.hit))
+  } catch (e) {}
+  call('POST', '/track', { kind: 'plays_seen' }).catch(() => undefined)
+  const title = due.game.title || 'Your game'
+  $('plays-title').textContent = 'People are playing ' + title + '!'
+  $('plays-text').textContent = title + ' has been played ' + due.game.plays.toLocaleString() + ' times. Nice work.'
+  $('plays-pro').textContent = 'Keep making it better with Pro: ' + (planTokens('pro').replace(/ a month\. $/, '') || '2M tokens') + ' every month for $20, and it fills back up each month. Cancel any time.'
+  $('plays-open').href = (location.origin || 'https://mirg.ai') + '/play?g=' + encodeURIComponent(due.game.slug)
+  const note = $('plays-note')
+  const say = (text) => {
+    note.textContent = text
+    note.hidden = !text
+  }
+  say('')
+  const ask = askParentSlot()
+  $('plays-ask').replaceChildren(ask)
+  const parent = $('plays-parent')
+  parent.setAttribute('aria-expanded', 'false')
+  parent.onclick = () => ask.toggle(parent, 'pro')
+  const pro = $('plays-go-pro')
+  pro.disabled = false
+  pro.onclick = async () => {
+    call('POST', '/track', { kind: 'plays_click' }).catch(() => undefined)
+    // Opened now, while the click still counts, so the browser does not block it as a pop-up.
+    const tab = window.open('', '_blank')
+    pro.disabled = true
+    say('')
+    try {
+      const { url } = await call('POST', '/billing/checkout?plan=pro')
+      if (!/^https:\/\//.test(url)) throw new Error('The checkout page address was not valid.')
+      if (tab) tab.location.href = url
+      else location.href = url
+      say('Checkout opened in a new tab. After paying, come back here: your plan updates within a minute.')
+    } catch (e) {
+      if (tab) tab.close()
+      say(e.message)
+    } finally {
+      pro.disabled = false
+    }
+  }
+  $('plays-close').onclick = () => box.close()
+  box.showModal()
+}
+
 function paywall() {
   if (paywallWait) return paywallWait
   const box = $('paywall')

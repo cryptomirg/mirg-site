@@ -13,7 +13,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <link rel="canonical" href="https://mirg.ai/create" />
     <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="create.css?v=36" />
+    <link rel="stylesheet" href="create.css?v=37" />
   </head>
   <body>
     <!-- Start: describe a game, or open one made before. -->
@@ -226,6 +226,23 @@
       <div class="actions"><button type="button" class="btn" id="paywall-close">Not now</button></div>
     </dialog>
 
+    <!-- On the free plan, once their most played game passes 10, 25, 50... plays: say so, once each, and offer Pro. -->
+    <dialog id="plays" class="modal plays-modal" aria-labelledby="plays-title">
+      <h2 id="plays-title">People are playing your game!</h2>
+      <p id="plays-text"></p>
+      <p class="fine" id="plays-pro"></p>
+      <div class="plays-actions">
+        <button type="button" class="btn primary" id="plays-go-pro">Get Pro, $20/month</button>
+        <button type="button" class="btn" id="plays-parent" aria-expanded="false">No card? Ask a parent</button>
+      </div>
+      <div id="plays-ask"></div>
+      <p class="fine paywall-note" id="plays-note" hidden></p>
+      <div class="actions">
+        <a class="btn" id="plays-open" target="_blank" rel="noopener">See your game</a>
+        <button type="button" class="btn" id="plays-close">Not now</button>
+      </div>
+    </dialog>
+
     <!-- Settings, for whoever is signed in: account, plan and billing, and building defaults. -->
     <main id="settings" class="settings-page" hidden>
       <header class="bar">
@@ -382,6 +399,6 @@
 
     <script src="site.js?v=33"></script>
     <script src="apphost.js?v=3"></script>
-    <script type="module" src="create.js?v=51"></script>
+    <script type="module" src="create.js?v=52"></script>
   </body>
 </html>

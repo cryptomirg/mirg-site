@@ -1607,6 +1607,94 @@ select:not([multiple]) {
   margin: 10px 0;
 }
 
+/* "No card? Ask a parent": a parent's or guardian's email, Pro or credits, a note, Send. */
+.ask-parent {
+  margin-top: 10px;
+  padding: 12px 14px;
+  max-width: 460px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+}
+.ask-parent-title {
+  font-weight: 600;
+}
+.ask-parent .fine {
+  margin: 2px 0 8px;
+}
+.ask-parent-form {
+  display: grid;
+  gap: 10px;
+}
+.ask-parent-field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ask-parent-note-head {
+  display: flex;
+  justify-content: space-between;
+}
+.ask-parent-note-head .fine {
+  margin: 0;
+}
+.ask-parent input[type='email'],
+.ask-parent textarea {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px; /* 16px or more: phones do not zoom in on focus */
+  padding: 7px 10px;
+}
+.ask-parent textarea {
+  resize: vertical;
+  min-height: 56px;
+}
+.ask-parent-what {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+}
+.ask-parent-what legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ask-parent-what label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.ask-parent-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ask-parent-msg {
+  margin: 10px 0 8px;
+  font-size: 14px;
+}
+.ask-parent-msg[hidden] {
+  display: none;
+}
+.ask-parent-msg.error {
+  color: var(--error);
+}
+.ask-parent-link {
+  margin-top: 4px;
+}
+
 /* Share: tags as chips with an input after them, and the description. */
 /* Game or app: Mirg's guess when the Share window opens, which the maker can change. */
 .share-kind {
@@ -2342,4 +2430,18 @@ select:not([multiple]) {
   .paywall-plans {
     grid-template-columns: 1fr;
   }
+}
+
+/* "People are playing your game": a play-count milestone, Pro, and asking a parent. */
+.plays-modal {
+  width: min(520px, calc(100vw - 32px));
+}
+.plays-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.plays-modal .actions {
+  margin-top: 16px;
 }

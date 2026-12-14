@@ -6,6 +6,8 @@
 //     28 days, with the change from the 28 days before; the chosen tab's numbers are drawn below it
 //   - ideas from players: suggestions drawn from comments, each to fix in the builder or dismiss
 //   - a card per game or app, with its numbers and plays over the last 30 days
+//   - play tokens, while they are on: what other people's plays earn, what this creator has earned,
+//     and on each card how far its game is from the next tokens
 ;(function () {
   var SUPABASE = 'https://dlnmbeqdtpyjkprkxfvt.supabase.co'
   var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
@@ -188,20 +190,21 @@
   // ---------- the overview at the top ----------
 
   var METRICS = [
-    { key: 'plays', label: 'Plays', one: 'play', many: 'plays', hint: 'Every time someone opened one of them, once a day per device' },
+    { key: 'plays', label: 'Plays', one: 'play', many: 'plays', hint: 'Every time someone opened one of them, once a day per connection (people on the same home or school network count once)' },
     { key: 'players', label: 'New players', one: 'new player', many: 'new players', hint: 'People who opened one of them on mirg.ai for the first time' },
     { key: 'comments', label: 'Comments', one: 'comment', many: 'comments', hint: 'Comments people left under them' }
   ]
   var chosen = 'plays'
 
-  function change(now, before) {
+  function change(now, before, comparable) {
+    if (!comparable) return { text: 'Last 28 days', more: '', dir: 'same' }
     if (!before) return now ? { text: 'New', more: ' in the last 28 days', dir: 'up' } : { text: 'None', more: ' in the 28 days before either', dir: 'same' }
     var pct = Math.round(((now - before) / before) * 100)
     if (pct === 0) return { text: 'Same', more: ' as the 28 days before', dir: 'same' }
     return { text: (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '%', more: ' from the 28 days before', dir: pct > 0 ? 'up' : 'down' }
   }
 
-  function overview(daily) {
+  function overview(daily, since) {
     var box = $('stats-overview')
     box.textContent = ''
     if (!daily || daily.length < 2) {
@@ -210,6 +213,8 @@
     }
     var recent = daily.slice(-28)
     var before = daily.slice(0, Math.max(0, daily.length - 28))
+    // Compare only when the 28 days before are all after whole days of numbers began (days_since).
+    var comparable = before.length > 0 && !!since && before[0].day >= since
     var tabs = el('div', 'stats-tabs')
     tabs.setAttribute('role', 'tablist')
     var panel = el('div', 'stats-tab-panel')
@@ -218,7 +223,7 @@
       tabs.textContent = ''
       METRICS.forEach(function (m) {
         var now = sum(recent, m.key)
-        var c = change(now, sum(before, m.key))
+        var c = change(now, sum(before, m.key), comparable)
         var tab = el('button', 'stats-tab' + (m.key === chosen ? ' on' : ''))
         tab.type = 'button'
         tab.setAttribute('role', 'tab')
@@ -297,9 +302,87 @@
     box.hidden = false
   }
 
+  // ---------- play tokens ----------
+  // When other people play a game, its creator gets free tokens (the play tokens migrations). GET /stats
+  // says whether they are on, the amounts and what was earned, in Mirg tokens.
+
+  // "12.5K", "125K", "1.25M": a Mirg token amount, short (as in the builder).
+  function fmtTokens(v) {
+    var trim = function (x) {
+      return x.indexOf('.') >= 0 ? x.replace(/0+$/, '').replace(/\.$/, '') : x
+    }
+    v = Number(v) || 0
+    if (v >= 1e6) return trim((v / 1e6).toFixed(v >= 1e7 ? 1 : 2)) + 'M'
+    if (v >= 1e3) return trim((v / 1e3).toFixed(1)) + 'K'
+    return String(Math.round(v))
+  }
+  function playTokens(pt) {
+    var box = $('stats-tokens')
+    box.textContent = ''
+    if (!pt || !pt.live || !pt.milestones || !pt.milestones.length) {
+      box.hidden = true
+      return
+    }
+    var head = el('div', 'stats-ideas-head')
+    head.appendChild(el('h2', '', 'Play tokens'))
+    box.appendChild(head)
+    var steps = pt.milestones.map(function (m, i) {
+      return fmtTokens(m.tokens) + ' at ' + n(m.plays) + (i ? '' : ' plays')
+    })
+    var last = steps.pop()
+    box.appendChild(
+      el(
+        'p',
+        'stats-tokens-how',
+        'When other people play one of your games, you get free tokens to keep building: ' +
+          steps.join(', ') + ' and ' + last + ', for each game. Your own plays don\'t count, nor plays from before play tokens started. Up to ' +
+          fmtTokens(pt.cap_tokens) + ' every 30 days, and each lasts 30 days.'
+      )
+    )
+    var earned = el('p', 'stats-tokens-earned')
+    earned.appendChild(el('strong', '', fmtTokens(pt.earned_tokens)))
+    earned.appendChild(document.createTextNode(' tokens earned' + (pt.earned_30d_tokens < pt.earned_tokens ? ', ' + fmtTokens(pt.earned_30d_tokens) + ' in the last 30 days' : '')))
+    box.appendChild(earned)
+    box.hidden = false
+  }
+  // On a card: other people's plays of this game, and how far it is from the next tokens.
+  function tokenLine(g, pt) {
+    var info = pt && pt.live && !g.hidden && (pt.games || []).filter(function (x) {
+      return x.slug === g.slug
+    })[0]
+    if (!info) return null
+    var app = g.kind === 'app'
+    var others = Number(info.others_plays) || 0
+    var ms = pt.milestones
+    var next = ms.filter(function (m) {
+      return m.plays > others
+    })[0]
+    var prev = ms.filter(function (m) {
+      return m.plays <= others
+    }).pop()
+    var all = ms.reduce(function (a, m) {
+      return a + (Number(m.tokens) || 0)
+    }, 0)
+    var line = el('div', 'stats-game-tokens')
+    line.title = 'Plays from people who are not you, since play tokens started. Your own plays are in Plays but not here.'
+    var text =
+      n(others) + ' ' + (app ? (others === 1 ? 'open' : 'opens') : others === 1 ? 'play' : 'plays') + ' by other people. ' +
+      (next ? n(next.plays - others) + ' more for ' + fmtTokens(next.tokens) + ' tokens.' : 'All ' + fmtTokens(all) + ' play tokens reached.') +
+      (Number(info.earned_tokens) > 0 ? ' Earned: ' + fmtTokens(info.earned_tokens) + '.' : '')
+    line.appendChild(el('span', 'stats-game-tokens-text', text))
+    var bar = el('span', 'stats-game-tokens-bar')
+    var fill = el('span', '')
+    var from = prev ? prev.plays : 0
+    fill.style.width = (next ? Math.round(((others - from) / (next.plays - from)) * 100) : 100) + '%'
+    bar.appendChild(fill)
+    bar.setAttribute('aria-hidden', 'true')
+    line.appendChild(bar)
+    return line
+  }
+
   // ---------- a card per game or app ----------
 
-  function gameCard(g) {
+  function gameCard(g, pt) {
     var app = g.kind === 'app'
     var card = el('article', 'stats-game')
     var head = el('div', 'stats-game-head')
@@ -331,7 +414,7 @@
       row.appendChild(el('dd', '', value))
       nums.appendChild(row)
     }
-    add(app ? 'Opens' : 'Plays', n(g.plays), 'Every time someone opened it, once a day per device')
+    add(app ? 'Opens' : 'Plays', n(g.plays), 'Every time someone opened it, once a day per connection (people on the same home or school network count once)')
     add('Last 7 days', n(g.plays_7d))
     add('Last 24 hours', n(g.plays_24h))
     add(app ? 'People' : 'Players', n(g.players), app ? 'Different people who used it on mirg.ai' : 'Different people who played it on mirg.ai')
@@ -341,6 +424,8 @@
     add('Comments', n(g.comments))
     if (g.leaderboard_players) add('On the leaderboard', n(g.leaderboard_players))
     card.appendChild(nums)
+    var tokens = tokenLine(g, pt)
+    if (tokens) card.appendChild(tokens)
     if (g.by_day && g.by_day.length > 1) {
       card.appendChild(el('div', 'stats-chart-title', (app ? 'Opens' : 'Plays') + ', last 30 days'))
       card.appendChild(
@@ -372,18 +457,19 @@
     tiles.appendChild(tile('Players', n(t.players), 'Different people who opened your games and apps on mirg.ai'))
     tiles.appendChild(tile('Comments', n(t.comments)))
     tiles.hidden = false
+    playTokens(data.play_tokens)
     var games = data.games || []
-    overview(games.length ? data.daily : null)
+    overview(games.length ? data.daily : null, data.days_since)
     $('stats-sub').textContent = games.length === 1 ? 'The 1 thing you shared.' : 'The ' + games.length + ' things you shared, most opened first.'
     $('stats-note').textContent =
       'Players, play time and suggestions are counted from November 13, 2026' +
-      (data.days_since ? '; plays per day from ' + new Date(data.days_since + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) : '') +
+      (data.days_since ? '; plays and players per day from ' + new Date(data.days_since + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) : '') +
       '. Total plays go back to when each one was shared.'
     $('stats-note').hidden = false
     var list = $('stats-games')
     list.textContent = ''
     games.forEach(function (g) {
-      list.appendChild(gameCard(g))
+      list.appendChild(gameCard(g, data.play_tokens))
     })
     $('stats-empty').hidden = games.length > 0
   }

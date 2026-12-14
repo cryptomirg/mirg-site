@@ -6332,6 +6332,8 @@ function walled() {
 let paywallWait = null
 // "People are playing your game": on the free plan, once their most played game passes one of these
 // play counts, say so once for each (remembered in this browser) and offer Pro, when it means the most.
+// Play tokens (the play_tokens migration), on any plan: when other people's plays of their games earned
+// them free tokens, /me says so (reward) and the same pop-up says it once, before the play count.
 const PLAY_MILESTONES = [10, 25, 50, 100, 250, 500, 1000]
 function playsMilestone() {
   const game = me && me.plan === 'free' && !me.suspended && me.played
@@ -6345,18 +6347,45 @@ function playsMilestone() {
   } catch (e) {}
   return hit > shown ? { game, hit, key } : null
 }
+function playsDue() {
+  const r = me && !me.suspended && me.reward
+  if (r && r.micros > 0) return { reward: r, game: { slug: r.slug, title: r.title } }
+  return playsMilestone()
+}
 function playsPrompt() {
   const box = $('plays')
-  const due = playsMilestone()
+  const due = playsDue()
   // Not in the middle of a build, and never on top of another window.
   if (!box || !due || running || document.querySelector('dialog[open]')) return
+  const free = me.plan === 'free'
+  // The play count would say much the same right after, so it counts as said too.
+  const count = due.reward ? playsMilestone() : due
   try {
-    localStorage.setItem(due.key, String(due.hit))
+    if (count) localStorage.setItem(count.key, String(count.hit))
   } catch (e) {}
-  call('POST', '/track', { kind: 'plays_seen' }).catch(() => undefined)
+  if (due.reward) {
+    me.reward = null
+    call('POST', '/rewards/seen').catch(() => undefined)
+  }
+  if (free) call('POST', '/track', { kind: 'plays_seen' }).catch(() => undefined)
   const title = due.game.title || 'Your game'
   $('plays-title').textContent = 'People are playing ' + title + '!'
-  $('plays-text').textContent = title + ' has been played ' + due.game.plays.toLocaleString() + ' times. Nice work.'
+  if (due.reward) {
+    const earned = fmtTokens(mirgTokens(due.reward.micros))
+    $('plays-text').textContent =
+      (due.reward.count > 1
+        ? 'Other people keep playing your games, so here are '
+        : 'Other people have played ' + title + ' ' + due.reward.plays.toLocaleString() + ' times, so here are ') +
+      earned +
+      ' free tokens to keep building. They last 30 days.'
+  } else {
+    $('plays-text').textContent = title + ' has been played ' + due.game.plays.toLocaleString() + ' times. Nice work.'
+  }
+  // Pro is offered on the free plan only.
+  $('plays-pro').hidden = !free
+  $('plays-actions').hidden = !free
+  $('plays-ask').hidden = !free
+  $('plays-close').textContent = free ? 'Not now' : 'Close'
   $('plays-pro').textContent = 'Keep making it better with Pro: ' + (planTokens('pro').replace(/ a month\. $/, '') || '2M tokens') + ' every month for $20, and it fills back up each month. Cancel any time.'
   $('plays-open').href = (location.origin || 'https://mirg.ai') + '/play?g=' + encodeURIComponent(due.game.slug)
   const note = $('plays-note')

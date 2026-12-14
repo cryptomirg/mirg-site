@@ -226,12 +226,13 @@
       <div class="actions"><button type="button" class="btn" id="paywall-close">Not now</button></div>
     </dialog>
 
-    <!-- On the free plan, once their most played game passes 10, 25, 50... plays: say so, once each, and offer Pro. -->
+    <!-- On the free plan, once their most played game passes 10, 25, 50... plays: say so, once each, and offer Pro.
+         Play tokens, on any plan: the free tokens other people's plays earned them (Pro offered on the free plan only). -->
     <dialog id="plays" class="modal plays-modal" aria-labelledby="plays-title">
       <h2 id="plays-title">People are playing your game!</h2>
       <p id="plays-text"></p>
       <p class="fine" id="plays-pro"></p>
-      <div class="plays-actions">
+      <div class="plays-actions" id="plays-actions">
         <button type="button" class="btn primary" id="plays-go-pro">Get Pro, $20/month</button>
         <button type="button" class="btn" id="plays-parent" aria-expanded="false">No card? Ask a parent</button>
       </div>
@@ -399,6 +400,6 @@
 
     <script src="site.js?v=33"></script>
     <script src="apphost.js?v=4"></script>
-    <script type="module" src="create.js?v=54"></script>
+    <script type="module" src="create.js?v=55"></script>
   </body>
 </html>

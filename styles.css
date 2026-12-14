@@ -2156,6 +2156,52 @@ section.stats-page {
   display: none;
 }
 .stats-overview-head,
+/* Play tokens: what other people's plays earn, and on each card the way to the next tokens. */
+.stats-tokens {
+  margin: 8px 0 18px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.stats-tokens h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.stats-tokens-how {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.stats-tokens-earned {
+  margin: 0;
+  font-size: 15px;
+}
+.stats-tokens-earned strong {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+.stats-game-tokens {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.stats-game-tokens-bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent-soft);
+  overflow: hidden;
+}
+.stats-game-tokens-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent-strong);
+}
 .stats-ideas-head {
   display: flex;
   flex-wrap: wrap;

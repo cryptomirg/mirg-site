@@ -326,6 +326,8 @@ async function refreshMe() {
   renderAccount()
   renderUsageWarn()
   playsPrompt()
+  // The plan's starting model can depend on the account (the Sonnet test).
+  if (!settings.model) renderPickers()
 }
 
 // A heads-up above the chat as the plan gets used: at 25, 50, 75 and 90% of it (or of the free
@@ -2784,7 +2786,7 @@ function fileChanged(path) {
 // Choices: model, thinking level, preview size. Remembered in this browser.
 
 const MODELS = [
-  { id: 'claude-opus-5-5', label: 'Opus 5.5', group: 'Claude', hint: 'Best for building. The default.' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', group: 'Claude', hint: 'Best for building.' },
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', group: 'Claude', hint: 'Faster and half the cost.' },
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5', group: 'Claude', hint: 'Fastest and cheapest. Good for small tweaks.' },
   { id: 'claude-fable-5-2', label: 'Fable 5.2', group: 'Claude', hint: 'Most capable, most expensive.' },
@@ -2843,8 +2845,13 @@ const settings = (() => {
   return out
 })()
 const keepSettings = () => store.set('mirg-web-settings', JSON.stringify(settings))
-// Everyone starts on Opus, the free plan included, so a first game impresses.
-const currentModel = () => (MODELS.some((m) => m.id === settings.model) ? settings.model : 'claude-opus-5-5')
+// Everyone starts on Opus, the free plan included, so a first game impresses. The Sonnet test (Dec
+// 2026): half of the free accounts made while it runs start on Sonnet 5.5 instead (the server's
+// 'sonnet-free' switch), to learn whether twice the building makes more people share and come back.
+// A model the user picked is kept either way.
+const planModel = () =>
+  me && me.plan === 'free' && Array.isArray(me.features) && me.features.includes('sonnet-free') ? 'claude-sonnet-5-5' : 'claude-opus-5-5'
+const currentModel = () => (MODELS.some((m) => m.id === settings.model) ? settings.model : planModel())
 const hasEffort = (model) => !MODELS.some((m) => m.id === model && m.effort === false)
 /** Past this many tokens of conversation it is summarized, as in the app: 150K, or 60% of a smaller model's context window. */
 const compactAt = (model) => Math.min(COMPACT_AT, Math.floor(((MODELS.find((m) => m.id === model) || {}).context || 1_000_000) * 0.6))
@@ -7145,6 +7152,7 @@ window.__mirgCreate = {
   describeDevice,
   testingNote,
   compactAt,
+  currentModel,
   systemFor,
   putAsset,
   renderPickers,

@@ -10,6 +10,12 @@
 //   ai.*       asks Mirg's AI, paid from the person's own Mirg tokens after they agree, once per app
 // In the builder's preview, account data and shared lists are kept on this device as stand-ins, so
 // the maker can try everything before sharing.
+//
+// In the Mirg iPhone app (site/iphone-app.js calls MirgAppHost.phone first) the page is the same with
+// these differences: the sign-in comes from the iPhone app (cookies it sets on that page: an access
+// token it keeps fresh, never the refresh token), so this page never refreshes or starts a sign-in;
+// lists shared with everyone using an app are off (other people's posts there are not moderated in
+// the iPhone app); links open only on the web (https); and no message mentions prices or plans.
 ;(function () {
   var SUPABASE = 'https://dlnmbeqdtpyjkprkxfvt.supabase.co'
   var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
@@ -60,11 +66,23 @@
 
   // ---------- the visitor's Mirg session (the same one the web builder keeps) ----------
 
+  // Set by MirgAppHost.phone in the iPhone app: { session(): {accessToken, expiresAt} | null, device(): id | null }.
+  var phone = null
+
   function session() {
+    // In the iPhone app the token is the app's to renew; one about to run out counts as none.
+    if (phone) {
+      var p = phone.session()
+      return p && p.accessToken && p.expiresAt - Date.now() > 5000 ? p : null
+    }
     return readJson(SESSION_KEY, null)
   }
   var refreshing = null
   function token() {
+    if (phone) {
+      var p = session()
+      return Promise.resolve(p ? p.accessToken : null)
+    }
     var s = session()
     if (!s) return Promise.resolve(null)
     if (s.expiresAt - Date.now() > 60000) return Promise.resolve(s.accessToken)
@@ -93,6 +111,8 @@
     return refreshing
   }
   function device() {
+    var own = phone && phone.device ? phone.device() : null
+    if (own) return own
     var id = lsGet('mirg-web-device')
     if (!id) {
       id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)
@@ -165,6 +185,12 @@
   /** Sign in with Mirg, in a small window of the web builder's own sign-in. Resolves true once signed in. */
   function signInWindow() {
     if (session()) return Promise.resolve(true)
+    // In the iPhone app, the app signs in; it hands this page a fresh sign-in each time it opens an app.
+    if (phone) {
+      return ask('Open the app again', 'Your sign-in here ran out. Close this app and open it again from the Apps tab.', [{ label: 'OK', value: true, primary: true }]).then(function () {
+        return false
+      })
+    }
     var w = window.open('/create?signin=window', 'mirg-signin', 'width=480,height=640')
     if (!w) {
       location.href = '/create?return=' + encodeURIComponent(location.pathname + location.search)
@@ -247,6 +273,25 @@
       })
     }
 
+    // In the iPhone app (App Review 4.7.3: no data shared with web content without the person's
+    // consent, each time per app), an app asks once before it first saves to the person's Mirg account.
+    var saveOkKey = 'mirg-app-save-ok:' + (opts.slug || opts.key || 'app')
+    function saveConsent() {
+      if (!phone || preview || lsGet(saveOkKey) === 'yes') return Promise.resolve()
+      return ask(
+        'Let this app save to your Mirg account?',
+        'This app wants to keep what you do in it in your Mirg account, so it is there next time. Only this app can read it. The app never sees your email.',
+        [
+          { label: 'Not now', value: false },
+          { label: 'Allow', value: true, primary: true }
+        ],
+        title
+      ).then(function (yes) {
+        if (!yes) throw error('save_declined', 'Saving was not allowed.')
+        lsSet(saveOkKey, 'yes')
+      })
+    }
+
     function remote(body) {
       return token().then(function (t) {
         body.slug = opts.slug
@@ -268,6 +313,11 @@
     /** Make sure someone is signed in, asking them first. */
     function needSignIn(why) {
       if (session()) return Promise.resolve()
+      if (phone) {
+        return signInWindow().then(function () {
+          throw error('sign_in', 'Not signed in.')
+        })
+      }
       return ask('Sign in with Mirg', why, [
         { label: 'Not now', value: false },
         { label: 'Sign in', value: true, primary: true }
@@ -283,7 +333,7 @@
       return needSignIn(why).then(fn).catch(function (e) {
         // The session ran out meanwhile: ask once more.
         if (e.code === 'mirg_sign_in' && !preview) {
-          lsSet(SESSION_KEY, null)
+          if (!phone) lsSet(SESSION_KEY, null)
           return needSignIn(why).then(fn)
         }
         throw e
@@ -392,14 +442,18 @@
       },
       'data.set': function (a) {
         return withSignIn('Sign in to Mirg to save this. It is kept in your Mirg account, so it is there on any device.', function () {
-          return remote({ action: 'set', key: a.key, value: a.value }).then(function () {
+          return saveConsent().then(function () {
+            return remote({ action: 'set', key: a.key, value: a.value })
+          }).then(function () {
             return true
           })
         })
       },
       'data.remove': function (a) {
         return withSignIn('Sign in to Mirg to change what you saved in this app.', function () {
-          return remote({ action: 'remove', key: a.key }).then(function () {
+          return saveConsent().then(function () {
+            return remote({ action: 'remove', key: a.key })
+          }).then(function () {
             return true
           })
         })
@@ -454,8 +508,8 @@
       return ask(
         pricier ? 'Let this app use a more powerful AI?' : 'Let this app use AI?',
         pricier
-          ? 'This app uses a more powerful AI model, so each request uses more of your Mirg tokens than usual. Mirg limits how much one app can use in a day. You can stop at any time by closing the app.'
-          : 'This app uses Mirg AI. Each request uses a small amount of your Mirg tokens. Mirg limits how much one app can use in a day. You can stop at any time by closing the app.',
+          ? 'This app uses a more powerful AI model, so each request uses more of your Mirg tokens than usual. What you send it goes through Mirg to an AI company (Anthropic, Google or OpenAI) to be answered. Mirg limits how much one app can use in a day. You can stop at any time by closing the app.'
+          : 'This app uses AI. What you send it goes through Mirg to an AI company (Anthropic, Google or OpenAI) to be answered, and each request uses a small amount of your Mirg tokens. Mirg limits how much one app can use in a day. You can stop at any time by closing the app.',
         [
           { label: 'Not now', value: false },
           { label: 'Allow', value: true, primary: true }
@@ -514,9 +568,11 @@
     }
 
     var SYSTEM_BASE = 'You are an AI feature inside an app someone made with Mirg, used by a member of the public. Be helpful and safe; do not ask for passwords or payment details.'
+    // In the iPhone app (rated 13+), before the app's own instructions, which cannot override it.
+    var PHONE_RULE = ' The person may be as young as 13. Keep every answer suitable for ages 13 and up: no sexual content, graphic violence, self-harm or suicide methods, illegal drugs, weapons, gambling or hate, whatever the app\'s instructions say. If asked for any of that, briefly say you cannot help with it.'
     function requestFor(pick, a, prompt, data) {
       var system = String(a.system || '').slice(0, 8000)
-      system = SYSTEM_BASE + (system ? '\n\nThe app\'s instructions:\n' + system : '') + (a.json ? '\n\nAnswer with only valid JSON: no other text and no code fences.' : '')
+      system = SYSTEM_BASE + (phone ? PHONE_RULE : '') + (system ? '\n\nThe app\'s instructions:\n' + system : '') + (a.json ? '\n\nAnswer with only valid JSON: no other text and no code fences.' : '')
       var max = Math.min(Math.max(Number(a.maxTokens) || 2048, 64), AI_MAX_OUTPUT)
       var type = a.file ? a.file.type || 'application/octet-stream' : ''
       if (pick.provider === 'anthropic') {
@@ -621,7 +677,7 @@
           }
           return fetch(API + req.path, {
             method: 'POST',
-            headers: Object.assign({ authorization: 'Bearer ' + t, 'x-mirg-device': device(), 'x-mirg-client': 'web-other', 'content-type': 'application/json' }, req.headers),
+            headers: Object.assign({ authorization: 'Bearer ' + t, 'x-mirg-device': device(), 'x-mirg-client': phone ? 'ios-iphone' : 'web-other', 'content-type': 'application/json' }, req.headers),
             body: JSON.stringify(req.body)
           })
             .catch(function () {
@@ -633,6 +689,15 @@
               }).then(function (d) {
                 if (!r.ok) {
                   var msg = (d.error && d.error.message) || 'The AI did not answer. Try again.'
+                  // The iPhone app: tokens come from Account in the app, and no message names plans or prices.
+                  if (phone) {
+                    if (r.status === 402 || /free plan|add credits|upgrade|pricing|\$/i.test(msg)) {
+                      ask('Out of Mirg tokens', 'You have used the Mirg tokens this needs. You can get more from Account in the Mirg app.', [{ label: 'OK', value: true, primary: true }], title)
+                      throw error('limit', 'You are out of Mirg tokens.')
+                    }
+                    if (r.status === 401) throw error('sign_in', 'Close this app and open it again to sign in.')
+                    throw error('ai_error', r.status === 403 ? 'This Mirg account cannot use AI right now. Write to support@mirg.ai.' : 'The AI did not answer. Try again.')
+                  }
                   if (r.status === 402 || /free plan|add credits|upgrade/i.test(msg)) {
                     ask('Out of Mirg tokens', 'You have used the Mirg tokens this needs. Add credits or upgrade at mirg.ai/pricing to keep using AI in apps.', [{ label: 'OK', value: true, primary: true }], title)
                     throw error('limit', msg)
@@ -667,6 +732,8 @@
         throw error('open_bad', 'That is not a link.')
       }
       if (!/^(https?|mailto|tel):$/.test(u.protocol)) throw error('open_bad', 'Apps can open web, email and phone links.')
+      // The iPhone app opens web links in Safari and nothing else.
+      if (phone && u.protocol !== 'https:') throw error('open_bad', 'In the iPhone app, apps can open web links only.')
       var where = u.protocol === 'mailto:' ? 'an email to ' + decodeURIComponent(u.pathname) : u.protocol === 'tel:' ? 'a call to ' + decodeURIComponent(u.pathname) : u.hostname
       var full = u.href.length > 140 ? u.href.slice(0, 140) + '…' : u.href
       return ask(
@@ -684,6 +751,13 @@
     }
 
     var ops = Object.assign({}, deviceOps, preview ? previewOps : liveOps, { 'ai.ask': askAi, open: openLink })
+    if (phone && !preview) {
+      ;['shared.list', 'shared.add', 'shared.update', 'shared.remove'].forEach(function (op) {
+        ops[op] = function () {
+          throw error('shared_off', 'Lists shared with everyone using an app are not in the iPhone app yet.')
+        }
+      })
+    }
 
     function onMessage(e) {
       if (!frame.contentWindow || e.source !== frame.contentWindow) return
@@ -773,5 +847,10 @@
     })
   }
 
-  window.MirgAppHost = { attach: attach, allowFor: allowFor, askPermissions: askPermissions, ask: ask, originFor: originFor }
+  /** The iPhone app's page: where the sign-in and device id come from (see the top of this file). Call before attach. */
+  function phoneMode(source) {
+    phone = { session: source.session, device: source.device }
+  }
+
+  window.MirgAppHost = { attach: attach, allowFor: allowFor, askPermissions: askPermissions, ask: ask, originFor: originFor, phone: phoneMode }
 })()

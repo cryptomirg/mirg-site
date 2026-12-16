@@ -126,9 +126,9 @@
             <button type="button" class="errors" id="errors" title="Ask Mirg to fix the errors the game showed" hidden></button>
             <select id="device" aria-label="Preview device" title="See the game as it looks on a computer, a phone or a tablet">
               <option value="desktop">Computer</option>
-              <option value="iphone">iPhone 16</option>
-              <option value="iphone-se">iPhone SE</option>
-              <option value="pixel">Pixel 9</option>
+              <option value="iphone">iPhone</option>
+              <option value="iphone-se">Small iPhone</option>
+              <option value="pixel">Android phone</option>
               <option value="ipad">iPad</option>
             </select>
             <button type="button" class="icon-btn rotate" id="rotate" aria-label="Rotate device" aria-pressed="false" title="Rotate to landscape" disabled>
@@ -261,7 +261,7 @@
           <label>Model <select id="pref-model"></select></label>
           <label>Thinking level <select id="pref-effort"></select></label>
           <label>Testing <select id="pref-testing"></select></label>
-          <label>Game preview <select id="pref-device"><option value="desktop">Computer</option><option value="iphone">iPhone 16</option><option value="iphone-se">iPhone SE</option><option value="pixel">Pixel 9</option><option value="ipad">iPad</option></select></label>
+          <label>Game preview <select id="pref-device"><option value="desktop">Computer</option><option value="iphone">iPhone</option><option value="iphone-se">Small iPhone</option><option value="pixel">Android phone</option><option value="ipad">iPad</option></select></label>
           <label class="check"><input type="checkbox" id="pref-landscape" /> Sideways (landscape)</label>
           <p class="fine">These are the defaults for every game in this browser. You can also change the model, thinking level and testing under the chat box, and the preview above the game.</p>
           <label class="check"><input type="checkbox" id="pref-model-always" /> Make 3D models without asking first</label>
@@ -398,8 +398,8 @@
       <p class="fine" id="help-status" role="status"></p>
     </div>
 
-    <script src="site.js?v=33"></script>
+    <script src="site.js?v=34"></script>
     <script src="apphost.js?v=6"></script>
-    <script type="module" src="create.js?v=55"></script>
+    <script type="module" src="create.js?v=56"></script>
   </body>
 </html>

@@ -2299,7 +2299,7 @@ const TOOLS = [
     input_schema: {
       type: 'object',
       properties: {
-        device: { type: 'string', enum: ['desktop', 'iphone', 'iphone-se', 'pixel', 'ipad'], description: 'desktop: the computer; iphone: iPhone 16; iphone-se: iPhone SE; pixel: Pixel 9; ipad: iPad.' },
+        device: { type: 'string', enum: ['desktop', 'iphone', 'iphone-se', 'pixel', 'ipad'], description: 'desktop: the computer; iphone: iPhone; iphone-se: Small iPhone (older, shorter screen); pixel: Android phone; ipad: iPad.' },
         landscape: { type: 'boolean', description: 'Hold the device sideways. Default false (portrait).' }
       },
       required: ['device']
@@ -2819,9 +2819,9 @@ const TESTING = [
 // real size in CSS pixels, with touch input and a mobile user agent.
 const DEVICES = [
   { id: 'desktop', label: 'Computer', kind: 'desktop', width: 0, height: 0, os: null },
-  { id: 'iphone', label: 'iPhone 16', kind: 'phone', width: 393, height: 852, os: 'ios' },
-  { id: 'iphone-se', label: 'iPhone SE', kind: 'phone', width: 375, height: 667, os: 'ios' },
-  { id: 'pixel', label: 'Pixel 9', kind: 'phone', width: 412, height: 915, os: 'android' },
+  { id: 'iphone', label: 'iPhone', kind: 'phone', width: 393, height: 852, os: 'ios' },
+  { id: 'iphone-se', label: 'Small iPhone', kind: 'phone', width: 375, height: 667, os: 'ios' },
+  { id: 'pixel', label: 'Android phone', kind: 'phone', width: 412, height: 915, os: 'android' },
   { id: 'ipad', label: 'iPad', kind: 'tablet', width: 820, height: 1180, os: 'ios' }
 ]
 const USER_AGENTS = {

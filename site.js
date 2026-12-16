@@ -609,7 +609,7 @@
       label: 'iPhone and Android',
       name: 'fox-platformer',
       badge: 'Web game',
-      device: 'iPhone 16 ▾',
+      device: 'iPhone ▾',
       layout: 'phone',
       caption: 'The same game, made into a phone game and then an iPhone app. The Simulator picture is the one the agent took.',
       play: '/demo/?touch=1',
@@ -626,7 +626,7 @@
           steps: [
             ['Write index.html', 500],
             ['Edit main.js', 700],
-            ['Preview as iPhone 16 (landscape)', 1000, function () {
+            ['Preview as iPhone (landscape)', 1000, function () {
               gameBox.classList.add('phone')
               load('demo/index.html?touch=1')
             }],

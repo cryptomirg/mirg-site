@@ -3064,7 +3064,7 @@ The loop is: build, run, look, play, fix.
 - Say what you verified and what you could not. Finish with a short summary of what changed and how to play (the controls), not a list of files.
 
 # Every game
-- Shared games are often opened on phones, so add simple touch controls as well as keyboard and mouse (tap, swipe, or a few large on-screen buttons shown only on touch devices), size the canvas to the window and handle resizing, and start audio on the first input.
+- Shared games are often opened on phones, so add simple touch controls as well as keyboard and mouse (tap, swipe, or a few large on-screen buttons shown only on touch devices), size the canvas to the window and handle resizing, start audio on the first input, and stop held buttons from selecting text or opening the phone's Copy menu (-webkit-user-select: none; user-select: none; -webkit-touch-callout: none on the game and its buttons, never on text boxes).
 - For a game meant for phones, call game_device to preview it as a phone in the orientation it is designed for: screenshots then show the phone's layout and input arrives as touch. Playtest it with tap and swipe, keep important things clear of the notch (CSS env(safe-area-inset-*)), and use <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">.
 - The game runs in a sandboxed frame. Do not rely on cookies or on fetching files that are not in the project.
 - Give index.html a <title> with the game's name.
@@ -6951,16 +6951,114 @@ function setKindNote(text) {
   const toolkit = usesToolkit(project) ? "It uses Mirg's sign-in, saving or AI: it plays on mirg.ai, not in the iPhone app." : ''
   $('share-kind-note').textContent = [text, toolkit].filter(Boolean).join(' ')
 }
-/** Under the iPhone tick: whether it is in the Mirg iPhone app, from Mirg's phone check. */
+/** What each fixable phone-check reason asks the agent to do (as in the app). */
+const PHONE_FIXES = {
+  touch: 'Make the whole game playable with a finger: add touch controls that suit it (tap, swipe or large on-screen buttons that show only on touch devices), and keep the keyboard and mouse controls.',
+  screen: 'Make it fit a phone screen: add <meta name="viewport" content="width=device-width, initial-scale=1">, fill the screen in portrait and landscape, and keep important things clear of the notch.',
+  broken: 'Find out why it might not load or start on a phone (missing files, errors in the console, something that waits for a key press) and fix it.',
+  unclear: 'Make sure it plays well on a phone: touch controls for everything, a layout that fits a small screen, and sound that starts on the first touch.'
+}
+/** "a", "a and b", "a, b and c". */
+const joinClauses = (parts) => (parts.length < 2 ? parts[0] || '' : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1])
+/**
+ * The ready request "Fix it for phones" puts in the chat box (never sent by itself: it spends
+ * tokens, so the maker presses send): why the phone check left the game out, and what to do.
+ */
+function phoneFixRequest(reasons) {
+  const fixes = reasons.filter((r) => r.kind === 'fix')
+  const steps = fixes.map((r) => PHONE_FIXES[r.code]).filter(Boolean)
+  return (
+    "Mirg's phone check left this game out of the Mirg iPhone app because " + joinClauses(fixes.map((r) => r.text)) + '. Fix that:\n' +
+    steps.map((t) => '- ' + t).join('\n') +
+    '\nCheck it in the phone preview with touch input. When it works, remind me to press "Update shared game" in the Share window, so Mirg checks the new version for the iPhone app.'
+  )
+}
+/** The server's iPhone standing, or one made from the older fields (an older server sends only those). */
+function phoneStandingOf(details) {
+  const p = details && details.phone
+  if (p && ['in', 'checking', 'out', 'off'].includes(p.status)) {
+    const reasons = (Array.isArray(p.reasons) ? p.reasons : []).filter((r) => r && typeof r.text === 'string' && r.text.trim() && ['fix', 'rule', 'mirg'].includes(r.kind))
+    return { status: p.status, reasons }
+  }
+  const old = details && details.phoneStatus
+  return { status: old === 'in' ? 'in' : old === 'waiting' ? 'checking' : old === 'not_passed' ? 'out' : 'off', reasons: [] }
+}
+/** Mirg's terms, where they ask that a maker has the rights to everything they share. */
+const TERMS_SHARING = 'https://mirg.ai/terms#sharing'
+/**
+ * Under the iPhone tick: where it is with the Mirg iPhone app (as in the app). Out: why, in two
+ * kinds. What the iPhone app does not allow names the rule (the iPhone app's and the App Store's;
+ * Mirg's own terms only for other companies' characters or brands, where they ask for the rights to
+ * everything shared). What the maker can fix says so, with a ready fix for the chat box. Either way a
+ * new version is checked again when it is shared, and the game still plays on mirg.ai.
+ */
+let phoneFixable = false
 function showPhoneStatus(details) {
-  const status = details && details.phoneStatus
-  const reasons = details && Array.isArray(details.phoneReasons) ? details.phoneReasons.filter((r) => typeof r === 'string' && r) : []
-  let text = ''
-  if (status === 'in') text = 'In the Mirg iPhone app.'
-  else if (status === 'waiting') text = "Waiting for Mirg's phone check."
-  else if (status === 'not_passed') text = 'Not in the iPhone app yet' + (reasons.length ? ': ' + reasons.join(', ') : '') + '.'
-  $('share-phone-status').textContent = text
-  $('share-phone-status').hidden = !text
+  const box = $('share-phone-status')
+  const standing = phoneStandingOf(details)
+  box.replaceChildren()
+  box.className = 'share-phone-note ' + standing.status
+  phoneFixable = false
+  const line = (text, cls) => {
+    const p = document.createElement('p')
+    if (cls) p.className = cls
+    p.textContent = text
+    box.appendChild(p)
+    return p
+  }
+  if (standing.status === 'in') line('In the Mirg iPhone app.')
+  else if (standing.status === 'checking') line('Mirg is checking it for the iPhone app. This takes a few minutes.', 'fine')
+  else if (standing.status === 'out') {
+    const rules = standing.reasons.filter((r) => r.kind === 'rule')
+    const fixes = standing.reasons.filter((r) => r.kind === 'fix')
+    const byMirg = standing.reasons.some((r) => r.kind === 'mirg')
+    const head = document.createElement('strong')
+    head.textContent = 'Not in the iPhone app.'
+    box.appendChild(head)
+    if (byMirg) line('Mirg left this version out of the iPhone app.')
+    if (rules.length) {
+      const p = line("It can't go in the iPhone app because " + joinClauses(rules.map((r) => r.text)) + ". The Mirg iPhone app and the App Store don't allow that")
+      p.dataset.kind = 'rule'
+      if (rules.some((r) => r.code === 'brands')) {
+        const a = document.createElement('a')
+        a.href = TERMS_SHARING
+        a.target = '_blank'
+        a.rel = 'noopener'
+        a.textContent = "Mirg's terms"
+        p.append(', and ', a, ' ask that you have the rights to everything you share')
+      }
+      p.append('. It still plays on mirg.ai and by its link.')
+    }
+    if (fixes.length) {
+      const words = joinClauses(fixes.map((r) => r.text))
+      const p = line(rules.length || byMirg ? 'It may also not play well on phones: ' + words + '.' : words.charAt(0).toUpperCase() + words.slice(1) + '. Fix this and share again to get it into the iPhone app.')
+      p.dataset.kind = 'fix'
+    }
+    line('Each new version you share is checked again.', 'fine')
+    if (fixes.length) {
+      phoneFixable = true
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'btn small'
+      b.id = 'share-phone-fix'
+      b.textContent = 'Fix it for phones'
+      b.onclick = () => fixForPhones(standing.reasons)
+      box.appendChild(b)
+    }
+  }
+  box.hidden = !box.childNodes.length
+  // One phone button at a time: the ready fix replaces the general "Make it work on phones".
+  if (project) $('share-phones-row').hidden = kindOf(project) === 'app' || phoneFixable
+}
+/** The phone check's fix, ready in the chat box: the maker reads it and presses send. */
+function fixForPhones(reasons) {
+  const text = phoneFixRequest(reasons)
+  const input = $('input')
+  const draft = input.value.trim()
+  input.value = draft ? draft + '\n\n' + text : text
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  $('sharebox').close()
+  input.focus()
 }
 /**
  * What Mirg has for a shared project (POST /share/details/get): the phone check's status and, when
@@ -7012,7 +7110,7 @@ const usesLeaderboards = (p) => Object.keys(p.files).some((f) => /\.(html?|m?js)
 function renderShareMore() {
   const p = project
   const isApp = kindOf(p) === 'app'
-  $('share-phones-row').hidden = isApp
+  $('share-phones-row').hidden = isApp || phoneFixable
   $('share-reset-row').hidden = !(p.share && usesLeaderboards(p))
   $('share-reset-note').textContent = 'This game has public leaderboards.'
   $('share-reset-cancel').hidden = true

@@ -9,10 +9,14 @@
   var grid = document.getElementById('games-grid')
   var empty = document.getElementById('games-empty')
   var creatorHead = document.getElementById('creator-name')
+  // Titles and descriptions in this visitor's language (words.js), when Mirg has them.
+  var words = window.mirgWords || { select: '', put: function (el, text) { el.textContent = text; return el }, has: function () { return false }, of: function (g) { return g } }
   function get(path) {
     return fetch(REST + path, { headers: { apikey: KEY, authorization: 'Bearer ' + KEY } }).then(function (r) {
       // A server from before descriptions or apps has no "description" or "kind" for each share: ask
       // again without it (no descriptions; all games).
+      // A server from before translations: the originals (asked about first, being the newest).
+      if (!r.ok && /,tr:translations->/.test(path)) return get(path.replace(/,tr:translations->[a-z]+/, ''))
       if (!r.ok && /,description\b/.test(path)) return get(path.replace(/,description\b/, ''))
       if (!r.ok && /[,=]kind\b/.test(path)) return get(path.replace(/,kind\b/, ''))
       if (!r.ok) throw new Error('list failed')
@@ -36,7 +40,7 @@
     img.onerror = function () {
       img.remove()
       pic.classList.add('none')
-      pic.insertBefore(document.createTextNode(game.title), pic.firstChild)
+      pic.insertBefore(words.put(document.createElement('span'), game.title, game.tr && game.tr.title), pic.firstChild)
     }
     pic.appendChild(img)
     return pic
@@ -64,7 +68,7 @@
     name.className = 'game-name'
     var title = document.createElement('span')
     title.className = 'game-title'
-    title.textContent = game.title
+    words.put(title, game.title, game.tr && game.tr.title)
     // A play icon and the count: "▶ 120", or "▶ 12 today" in the top three.
     var plays = document.createElement('span')
     plays.className = 'game-plays'
@@ -82,7 +86,7 @@
     if (label) pic.appendChild(badge('game-type', label))
     a.appendChild(pic)
     a.appendChild(name)
-    describe(box, a, game.description)
+    describe(box, a, game.description, game.tr && game.tr.description)
     box.appendChild(a)
     if (showBy && game.handle) box.appendChild(byline(game))
     // The heart (favs.js): on the picture's corner, shown on hover where a pointer can hover, always on touch screens.
@@ -93,7 +97,7 @@
    * What it is, in the maker's words (or Mirg's): over the bottom of the picture when the card is
    * hovered or focused, under the title on touch screens (styles.css). Cards without one stay as they were.
    */
-  function describe(box, a, text) {
+  function describe(box, a, text, translated) {
     text = typeof text === 'string' ? text.trim() : ''
     if (!text) return
     var desc = document.createElement('div')
@@ -101,7 +105,7 @@
     // The lines are cut short inside, so the padding around them stays clear.
     var lines = document.createElement('span')
     lines.className = 'game-desc-text'
-    lines.textContent = text
+    words.put(lines, text, translated)
     desc.appendChild(lines)
     a.appendChild(desc)
     box.classList.add('with-desc')
@@ -129,7 +133,7 @@
       .toLowerCase()
   }
 
-  var FIELDS = 'slug,title,created_at,updated_at,plays,plays_today,handle,category,tags,description,kind'
+  var FIELDS = 'slug,title,created_at,updated_at,plays,plays_today,handle,category,tags,description,kind' + words.select
   function date(text) {
     return Date.parse(text) || 0
   }
@@ -149,11 +153,12 @@
     today: function (a, b) {
       return b.plays_today - a.plays_today || b.plays - a.plays
     },
+    // By the titles as shown (translated or not).
     az: function (a, b) {
-      return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
+      return words.of(a).title.localeCompare(words.of(b).title, undefined, { sensitivity: 'base' })
     },
     za: function (a, b) {
-      return b.title.localeCompare(a.title, undefined, { sensitivity: 'base' })
+      return words.of(b).title.localeCompare(words.of(a).title, undefined, { sensitivity: 'base' })
     }
   }
 
@@ -195,7 +200,8 @@
     })
   }
 
-  placeholders()
+  // mirg.ai's worker (site-worker) may have put the list in already, for crawlers: it stays until drawn again.
+  if (!grid.children.length) placeholders()
 
   if (!creatorHead) {
     var search = document.getElementById('games-search')
@@ -204,6 +210,8 @@
     var noneText = document.getElementById('games-none-text')
     var sortBox = document.getElementById('games-sort')
     var typeBox = document.getElementById('games-types')
+    // The worker's links to each tag's page, for crawlers: this page has its own buttons.
+    typeBox.textContent = ''
     // "For you": suggestions for every visitor, from what Mirg knows about them (recs.js).
     var forYou = document.getElementById('games-foryou')
     // "Favorites": what this person saved with the heart (favs.js), while signed in.
@@ -222,12 +230,15 @@
     var params = new URLSearchParams(location.search)
     var games = []
     // The tag picked in the bar (?tag=music); old links with ?type=Arcade still work.
-    var type = (params.get('tag') || params.get('type') || '').toLowerCase()
+    // A tag's own page (mirg.ai/games/<tag>, mirg.ai/apps/<tag>, from site-worker) starts on that tag.
+    var pageTag = (grid.getAttribute('data-tag') || '').toLowerCase()
+    var pageKind = grid.getAttribute('data-kind') || ''
+    var type = (params.get('tag') || params.get('type') || pageTag).toLowerCase()
     // One page for everything. Once apps launch, the top filters are All, Games and Apps (?kind=games
     // or ?kind=apps), and picking Games or Apps opens its own row of tags under it. Before apps, the
     // page is games only, with the tag row as before.
     var appsLive = window.MIRG_APPS_LIVE === true || window.__MIRG_APPS_LIVE === true
-    var kind = params.get('kind') === 'apps' ? 'app' : params.get('kind') === 'games' ? 'game' : ''
+    var kind = params.get('kind') === 'apps' ? 'app' : params.get('kind') === 'games' ? 'game' : pageKind
     var kindBox = null
     var gameTags = []
     if (SORTS[params.get('sort')]) sortBox.value = params.get('sort')
@@ -241,14 +252,17 @@
       if (type) next.set('tag', type)
       if (appsLive && kind) next.set('kind', kind === 'app' ? 'apps' : 'games')
       var query = next.toString()
+      // A tag's own page keeps its address while it shows just that; anything else is the home page's.
+      var own = !search.value.trim() && sortBox.value === 'new' && type === pageTag && kind === pageKind
       try {
-        history.replaceState(null, '', location.pathname + (query ? '?' + query : ''))
+        history.replaceState(null, '', own ? location.pathname : '/' + (query ? '?' + query : ''))
       } catch (e) {}
     }
     function render() {
       var words = plain(search.value).split(/\s+/).filter(Boolean)
       var found = games.filter(function (g) {
-        var text = plain(g.title + ' ' + (g.handle || '') + ' ' + (g.tags || []).join(' '))
+        // The original title and its translation both find it.
+        var text = plain(g.title + ' ' + ((g.tr && g.tr.title) || '') + ' ' + (g.handle || '') + ' ' + (g.tags || []).join(' '))
         return (
           (!kind || (g.kind || 'game') === kind) &&
           (!type || (g.tags || []).indexOf(type) !== -1 || (g.category || '').toLowerCase() === type) &&
@@ -382,6 +396,11 @@
         }
         document.getElementById('games-tools').hidden = false
         allHead.hidden = false
+        // "Translated · Show original", once, beside the count, when any title or description is translated.
+        if (games.some(words.has) && words.toggle) {
+          allHead.insertBefore(words.toggle(), count)
+          document.addEventListener('mirg-words', render)
+        }
         // Apps may already be listed (an account testing them): the page then shows everything.
         if (games.some(function (g) { return g.kind === 'app' })) appsLive = true
         if (!appsLive) kind = 'game'
@@ -425,18 +444,20 @@
         render()
         if (window.mirgFavs && window.mirgFavs.signedIn()) window.mirgFavs.load().then(render)
         if (forYou && window.mirgRecs) {
-          // The suggestions' descriptions, from the list already here.
-          var descriptions = {}
+          // The suggestions' descriptions and translations, from the list already here.
+          var known = {}
           games.forEach(function (g) {
-            if (g.description) descriptions[g.slug] = g.description
+            known[g.slug] = { description: g.description, tr: g.tr }
           })
-          window.mirgRecs.show({ box: forYou, list: document.getElementById('games-foryou-list'), count: 8, descriptions: descriptions }).then(function (shown) {
+          window.mirgRecs.show({ box: forYou, list: document.getElementById('games-foryou-list'), count: 8, known: known }).then(function (shown) {
             if (shown) forYou.dataset.shown = '1'
             render()
           })
         }
       })
       .catch(function () {
+        // The list the worker put in is still good to look at.
+        if (grid.getAttribute('data-listed')) return
         grid.textContent = ''
         empty.textContent = 'The games could not load. Refresh the page to try again.'
         empty.hidden = false
@@ -469,6 +490,10 @@
         return n + (Number(g.plays) || 0)
       }, 0)
       sub.textContent = plural(games.length, 'game', 'games') + ' · ' + plural(total, 'play', 'plays')
+      if (games.some(words.has) && words.toggle) {
+        sub.appendChild(document.createTextNode(' · '))
+        sub.appendChild(words.toggle())
+      }
       if (creator.link) {
         link.href = creator.link
         link.textContent = creator.link.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '') + ' ↗'

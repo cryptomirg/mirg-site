@@ -1797,6 +1797,31 @@ select:not([multiple]) {
 #share-phone-status {
   margin: -6px 0 12px 26px;
 }
+#share-phone-status.in {
+  color: var(--ok);
+}
+#share-phone-status p {
+  margin: 0;
+}
+/* Not in the iPhone app: why, and what to do. */
+#share-phone-status.out {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+#share-phone-status.out p {
+  margin: 6px 0 0;
+}
+#share-phone-status.out a {
+  color: var(--text);
+  text-decoration: underline;
+}
+#share-phone-status.out .btn {
+  margin-top: 10px;
+}
 .share-kind #share-kind-note {
   flex: 1 1 220px;
 }

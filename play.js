@@ -10,6 +10,34 @@
   var frame = document.getElementById('play-game')
   var title = document.getElementById('play-title')
   var missing = document.getElementById('play-missing')
+  // The title and description in this visitor's language (words.js), when Mirg has them: asked for
+  // at once, used when the title and description arrive.
+  var words = window.mirgWords
+  var translated = !words || !words.lang || !/^[a-z0-9-]{3,64}$/.test(name)
+    ? Promise.resolve(null)
+    : fetch('https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/public_games?select=tr:translations->' + words.lang + '&slug=eq.' + name, {
+        headers: { apikey: 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp', authorization: 'Bearer sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp' }
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : []
+        })
+        .then(function (rows) {
+          var tr = rows && rows[0] && rows[0].tr
+          return tr && typeof tr === 'object' && (tr.title || tr.description) ? tr : null
+        })
+        .catch(function () {
+          return null
+        })
+  // "Translated · Show original" under the title, once, if anything here is translated.
+  function wordsToggle() {
+    if (document.getElementById('play-words') || !words.toggle) return
+    var line = document.createElement('p')
+    line.className = 'play-words'
+    line.id = 'play-words'
+    line.appendChild(words.toggle())
+    var sub = document.getElementById('play-sub')
+    sub.parentNode.insertBefore(line, sub.nextSibling)
+  }
   function gone() {
     title.textContent = 'Game not found'
     frame.hidden = true
@@ -65,9 +93,15 @@
       var p = document.getElementById('play-desc')
       p.textContent = desc
       p.hidden = false
+      translated.then(function (tr) {
+        if (!tr || !tr.description) return
+        words.put(p, desc, tr.description)
+        wordsToggle()
+      })
     }
-    if (tags.length) {
-      var box = document.getElementById('play-tags')
+    var box = document.getElementById('play-tags')
+    // mirg.ai's worker (site-worker) has already linked each tag to its own page (mirg.ai/games/<tag>).
+    if (tags.length && !box.children.length) {
       tags.forEach(function (t) {
         var a = document.createElement('a')
         a.className = 'play-tag'
@@ -114,7 +148,18 @@
     .then(function (info) {
       var t = String(info.title || 'A game made with Mirg').slice(0, 80)
       title.textContent = t
-      document.title = t + ' · Made with Mirg'
+      // A game listed on mirg.ai keeps the title its worker gave it for search engines (site-worker).
+      if (!document.querySelector('link[rel="canonical"]')) document.title = t + ' · Made with Mirg'
+      translated.then(function (tr) {
+        if (!tr || !tr.title) return
+        words.put(title, t, tr.title)
+        wordsToggle()
+        var tab = function () {
+          document.title = title.textContent + ' · Made with Mirg'
+        }
+        tab()
+        document.addEventListener('mirg-words', tab)
+      })
       if (info.kind === 'app' && window.MirgAppHost) return startApp(info, t)
       // Phones and tablets: iPhone Safari does not pass taps to a game embedded from play.mirg.ai
       // (tested Nov 2026: every way of embedding it), so the game opens on its own page instead,

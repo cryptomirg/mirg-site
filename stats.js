@@ -382,6 +382,79 @@
 
   // ---------- a card per game or app ----------
 
+  /** "a", "a and b", "a, b and c". */
+  function joinClauses(parts) {
+    return parts.length < 2 ? parts[0] || '' : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1]
+  }
+  function ofKind(reasons, kind) {
+    return reasons.filter(function (r) {
+      return r && r.kind === kind && typeof r.text === 'string'
+    })
+  }
+  /**
+   * Where a game is with the Mirg iPhone app (the server's share review), as in the Share window:
+   * out says why, what the iPhone app does not allow naming the rule (Mirg's terms only for other
+   * companies' characters or brands), and what the maker can fix pointing to the ready fix in the
+   * Share window. A new version is checked again when it is shared.
+   */
+  function phoneLine(g) {
+    var p = g.iphone
+    if (!p || g.kind === 'app' || p.status === 'off') return null
+    var box = el('div', 'stats-game-phone ' + p.status)
+    if (p.status === 'in') {
+      box.textContent = 'In the iPhone app'
+      return box
+    }
+    if (p.status === 'checking') {
+      box.textContent = 'Being checked for the iPhone app'
+      return box
+    }
+    var reasons = Array.isArray(p.reasons) ? p.reasons : []
+    var rules = ofKind(reasons, 'rule')
+    var fixes = ofKind(reasons, 'fix')
+    var byMirg = ofKind(reasons, 'mirg').length > 0
+    box.appendChild(el('strong', '', 'Not in the iPhone app.'))
+    if (byMirg) box.appendChild(document.createTextNode(' Mirg left this version out of the iPhone app.'))
+    if (rules.length) {
+      box.appendChild(
+        document.createTextNode(
+          " It can't go in because " +
+            joinClauses(rules.map(function (r) {
+              return r.text
+            })) +
+            ". The Mirg iPhone app and the App Store don't allow that"
+        )
+      )
+      var brands = rules.some(function (r) {
+        return r.code === 'brands'
+      })
+      if (brands) {
+        var a = el('a', '', "Mirg's terms")
+        a.href = '/terms#sharing'
+        box.appendChild(document.createTextNode(', and '))
+        box.appendChild(a)
+        box.appendChild(document.createTextNode(' ask that you have the rights to everything you share'))
+      }
+      box.appendChild(document.createTextNode('.'))
+    }
+    if (fixes.length) {
+      var words = joinClauses(
+        fixes.map(function (r) {
+          return r.text
+        })
+      )
+      box.appendChild(
+        document.createTextNode(
+          rules.length || byMirg
+            ? ' It may also not play well on phones: ' + words + '.'
+            : ' ' + words.charAt(0).toUpperCase() + words.slice(1) + ". Fix this and share again to get it into the iPhone app (Fix it for phones, in the Share window, writes the request for you)."
+        )
+      )
+    }
+    box.appendChild(document.createTextNode(' Each new version you share is checked again.'))
+    return box
+  }
+
   function gameCard(g, pt) {
     var app = g.kind === 'app'
     var card = el('article', 'stats-game')
@@ -402,9 +475,11 @@
     title.href = '/play?g=' + encodeURIComponent(g.slug)
     names.appendChild(title)
     var where = g.hidden ? 'Hidden after reports' : g.listed ? 'On mirg.ai' : 'Shared by link only'
-    names.appendChild(el('div', 'stats-game-where' + (g.hidden ? ' bad' : ''), (app ? 'App · ' : 'Game · ') + where + (g.category && g.category !== 'Other' ? ' · ' + g.category : '') + (g.phone ? ' · Phones' : '')))
+    names.appendChild(el('div', 'stats-game-where' + (g.hidden ? ' bad' : ''), (app ? 'App · ' : 'Game · ') + where + (g.category && g.category !== 'Other' ? ' · ' + g.category : '') + (g.phone && !g.iphone ? ' · Phones' : '')))
     head.appendChild(names)
     card.appendChild(head)
+    var phone = phoneLine(g)
+    if (phone) card.appendChild(phone)
 
     var nums = el('dl', 'stats-game-nums')
     function add(label, value, hint) {

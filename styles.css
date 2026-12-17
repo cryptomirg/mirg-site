@@ -2253,6 +2253,26 @@ section.stats-page {
 .stats-game-where.bad {
   color: var(--error, #e5484d);
 }
+/* Where a game is with the iPhone app, and why not. */
+.stats-game-phone {
+  margin: -4px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.stats-game-phone.in {
+  color: var(--ok, #58d68d);
+}
+.stats-game-phone.out {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+}
+.stats-game-phone.out a {
+  color: inherit;
+  text-decoration: underline;
+}
 .stats-game-nums {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2584,4 +2604,28 @@ section.stats-page {
 .play-tag:hover {
   color: var(--text);
   border-color: #5a5a5a;
+}
+
+/* "Translated · Show original" (words.js): beside the games count, on a creator's page and under a game's title. */
+.words-toggle {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.words-toggle button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.words-toggle button:hover,
+.words-toggle button:focus-visible {
+  color: var(--text);
+}
+.play-words {
+  margin: 6px 0 0;
 }

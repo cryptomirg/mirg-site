@@ -5,6 +5,8 @@
   var RPC = 'https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/rpc/'
   var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
   var PLAY_HOST = 'https://play.mirg.ai'
+  // Titles and descriptions in this visitor's language (words.js), when Mirg has them.
+  var words = window.mirgWords || { lang: null, select: '', put: function (el, text) { el.textContent = text; return el } }
 
   // The same id site.js makes; made here too in case this page loaded before it did.
   function visitor() {
@@ -75,7 +77,7 @@
     img.onerror = function () {
       img.remove()
       pic.classList.add('none')
-      pic.insertBefore(document.createTextNode(g.title), pic.firstChild)
+      pic.insertBefore(title(document.createElement('span'), g), pic.firstChild)
     }
     pic.appendChild(img)
     if (g.category && g.category !== 'Other') {
@@ -86,10 +88,9 @@
     }
     var name = document.createElement('div')
     name.className = 'game-name'
-    var title = document.createElement('span')
-    title.className = 'game-title'
-    title.textContent = g.title
-    name.appendChild(title)
+    var name1 = document.createElement('span')
+    name1.className = 'game-title'
+    name.appendChild(title(name1, g))
     // The play count, as on the other game cards: "▶ 120".
     var n = Number(g.plays) || 0
     var plays = document.createElement('span')
@@ -105,34 +106,56 @@
     a.appendChild(name)
     a.appendChild(why)
     box.appendChild(a)
-    describe(box, g.description)
+    describe(box, g.description, g.tr && g.tr.description)
     // The heart, as on the other game cards (favs.js).
     if (window.mirgFavs) box.appendChild(window.mirgFavs.heart(g))
     return box
   }
+  /** A suggestion's title, translated once its translation arrives (addWords). */
+  function title(el, g) {
+    el.classList.add('rec-title')
+    return words.put(el, g.title, g.tr && g.tr.title)
+  }
   /** Its description, as on the other game cards (games.js): on hover over the picture, or under the title on touch screens. */
-  function describe(box, text) {
+  function describe(box, text, translated) {
     text = typeof text === 'string' ? text.trim() : ''
     var a = box.querySelector('.game-open')
-    if (!text || !a || box.querySelector('.game-desc')) return
+    // Already shown (the suggestion came with it): only its translation is new.
+    var have = box.querySelector('.game-desc-text')
+    if (have) {
+      if (translated) words.put(have, have.mirgWords ? have.mirgWords.original : have.textContent, translated)
+      return
+    }
+    if (!text || !a) return
     var desc = document.createElement('div')
     desc.className = 'game-desc'
     // The lines are cut short inside, so the padding around them stays clear.
     var lines = document.createElement('span')
     lines.className = 'game-desc-text'
-    lines.textContent = text
+    words.put(lines, text, translated)
     desc.appendChild(lines)
     a.insertBefore(desc, a.querySelector('.game-why'))
     box.classList.add('with-desc')
   }
-  /** Suggestions come without descriptions: from the page's own list when it has one, else asked for once. */
-  function addDescriptions(rows, cards, known) {
-    if (known) {
+  /**
+   * Suggestions come without descriptions or translations: from the page's own list when it has
+   * them (opts.known: by link name, { description, tr }), else asked for once.
+   */
+  function addWords(rows, cards, known) {
+    function fill(by) {
       rows.forEach(function (g, i) {
-        describe(cards[i], known[g.slug])
+        var k = by[g.slug]
+        if (!k) return
+        if (k.tr && typeof k.tr === 'object') {
+          g.tr = k.tr
+          ;[].forEach.call(cards[i].querySelectorAll('.rec-title'), function (el) {
+            title(el, g)
+          })
+        }
+        describe(cards[i], k.description, k.tr && k.tr.description)
       })
-      return
     }
+    if (known) return fill(known)
     var slugs = rows
       .map(function (g) {
         return g.slug
@@ -141,20 +164,26 @@
         return /^[a-z0-9-]{3,64}$/.test(slug)
       })
     if (!slugs.length) return
-    fetch('https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/public_games?select=slug,description&slug=in.(' + slugs.join(',') + ')', {
-      headers: { apikey: KEY, authorization: 'Bearer ' + KEY }
-    })
+    var ask = function (select) {
+      return fetch('https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/public_games?select=slug,description' + select + '&slug=in.(' + slugs.join(',') + ')', {
+        headers: { apikey: KEY, authorization: 'Bearer ' + KEY }
+      })
+    }
+    ask(words.select)
+      .then(function (r) {
+        // A server from before translations: the descriptions alone.
+        if (!r.ok && words.select) return ask('')
+        return r
+      })
       .then(function (r) {
         return r.ok ? r.json() : []
       })
       .then(function (list) {
         var by = {}
         list.forEach(function (x) {
-          by[x.slug] = x.description
+          by[x.slug] = x
         })
-        rows.forEach(function (g, i) {
-          describe(cards[i], by[g.slug])
-        })
+        fill(by)
       })
       .catch(function () {})
   }
@@ -196,8 +225,8 @@
     },
     /**
      * Fill opts.list with suggestions and show opts.box. opts.current: the game being played.
-     * opts.personalOnly: show nothing to a visitor who has not played anything yet. opts.descriptions:
-     * the games' descriptions by link name, when the page has them already.
+     * opts.personalOnly: show nothing to a visitor who has not played anything yet. opts.known: the
+     * games' descriptions and translations by link name ({ description, tr }), when the page has them already.
      * Resolves to whether anything was shown.
      */
     show: function (opts) {
@@ -222,7 +251,7 @@
           var cards = rows.map(function (g) {
             return opts.list.appendChild(card(g))
           })
-          if (rows.some(function (g) { return !g.description })) addDescriptions(rows, cards, opts.descriptions)
+          if (rows.some(function (g) { return !g.description }) || words.lang) addWords(rows, cards, opts.known)
           opts.box.hidden = false
           return true
         })

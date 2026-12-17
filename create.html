@@ -13,7 +13,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <link rel="canonical" href="https://mirg.ai/create" />
     <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="create.css?v=38" />
+    <link rel="stylesheet" href="create.css?v=39" />
   </head>
   <body>
     <!-- Start: describe a game, or open one made before. -->
@@ -331,7 +331,7 @@
         <label class="check"><input type="checkbox" id="share-listed" checked /> Show it on mirg.ai, where anyone can find it</label>
         <div class="share-phone" id="share-phone-row">
           <label class="check"><input type="checkbox" id="share-phone" checked /> <span>Show it in the Mirg iPhone app <span class="fine">if it passes Mirg's phone check</span></span></label>
-          <p class="fine" id="share-phone-status" hidden></p>
+          <div class="share-phone-note" id="share-phone-status" role="status" hidden></div>
         </div>
         <p class="fine" id="share-progress"></p>
         <p class="error" id="share-error" hidden></p>
@@ -403,6 +403,6 @@
 
     <script src="site.js?v=34"></script>
     <script src="apphost.js?v=6"></script>
-    <script type="module" src="create.js?v=59"></script>
+    <script type="module" src="create.js?v=60"></script>
   </body>
 </html>

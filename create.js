@@ -3075,6 +3075,7 @@ Mirg hosts public leaderboards, so never use Firebase, Supabase or any other bac
 
 # Online multiplayer
 Use PeerJS with Mirg's relay: load <script src="https://play.mirg.ai/_mirg/online.js"></script> and create peers with new Peer(id, { config: { iceServers: await MirgOnline.iceServers() } }). Never hard-code STUN or TURN servers or use public relays. Keep lobby codes short, show clear connecting and failure messages, and let the host keep playing if a guest drops.
+Invite links bring a friend straight into a lobby. When the host's lobby opens, show its code and an "Invite a friend" button that calls await MirgOnline.invite(code): the phone's share panel, or the link copied on a computer (say "Link copied" when it returns 'copied'). MirgOnline.inviteLink(code) gives the link itself. Both give null until the game is shared (in the preview), so show only the code there. When the game starts, check MirgOnline.joinCode(): a code means the player opened a friend's invite link, so skip the menu and join that lobby straight away (ask for a name first only if the game needs one); if that lobby is gone, say so and show the menu.
 
 # Sharing
 The Share button at the top gives the user a link anyone can play on a computer or a phone, and can list the game on mirg.ai's games page. Suggest it when the game is fun and working.`

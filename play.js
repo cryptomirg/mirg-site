@@ -3,6 +3,10 @@
 ;(function () {
   var PLAY_HOST = 'https://play.mirg.ai'
   var name = new URLSearchParams(location.search).get('g') || ''
+  // An invite link (https://mirg.ai/play?g=<game>&join=<code>) carries a friend's lobby code: the game
+  // gets it as ?join=<code> and joins that lobby (MirgOnline.joinCode, in play-worker/worker.js).
+  var join = new URLSearchParams(location.search).get('join') || ''
+  var joinQuery = /^[A-Za-z0-9_-]{1,64}$/.test(join) ? '?join=' + encodeURIComponent(join) : ''
   var frame = document.getElementById('play-game')
   var title = document.getElementById('play-title')
   var missing = document.getElementById('play-missing')
@@ -116,9 +120,10 @@
       // (tested Nov 2026: every way of embedding it), so the game opens on its own page instead,
       // where it fills the screen and taps work. Computers keep it embedded here.
       var embedded = !matchMedia('(pointer: coarse)').matches
-      if (embedded) frame.src = base
-      else launcher(base, t)
+      if (embedded) frame.src = base + joinQuery
+      else launcher(base + joinQuery, t)
       shareButton(t)
+      inviteButton(t)
       countPlay()
       suggest(embedded)
       credit()
@@ -151,9 +156,10 @@
       MirgAppHost.attach({ frame: frame, slug: name, title: t, origin: origin })
       // On a phone the app fills the screen, with the × to come back to the page.
       if (phone) fill(true)
-      frame.src = origin + '/' + name + '/'
+      frame.src = origin + '/' + name + '/' + joinQuery
     })
     shareButton(t)
+    inviteButton(t)
     countPlay()
     credit()
     comments()
@@ -351,10 +357,11 @@
     a.className = 'play-launch'
     a.href = base
     a.setAttribute('aria-label', 'Play ' + t)
+    var bare = base.split('?')[0]
     var pic = new Image()
     pic.alt = ''
     pic.onerror = function () { pic.remove() }
-    pic.src = base + 'mirg-thumb.jpg'
+    pic.src = bare + 'mirg-thumb.jpg'
     var button = document.createElement('span')
     button.className = 'play-launch-button'
     button.textContent = '▶ Play'
@@ -383,6 +390,52 @@
         navigator.clipboard.writeText(url).then(function () { say('Link copied') }, function () { window.prompt('Copy this link:', url) })
       } else {
         window.prompt('Copy this link:', url)
+      }
+    })
+  }
+
+  // Invite a friend: once the game opens an online lobby it tells this page its invite link
+  // (MirgOnline.inviteLink), and this button sends it the same way as Share. A friend who opens it
+  // lands in the game, which joins the lobby straight away.
+  function inviteButton(t) {
+    var button = document.getElementById('play-invite')
+    var link = ''
+    var label = button.textContent
+    var say = function (text) {
+      button.textContent = text
+      setTimeout(function () { button.textContent = label }, 2000)
+    }
+    var own = /^https:\/\/mirg\.ai\/play\?g=([a-z0-9-]{3,64})&join=[A-Za-z0-9_%-]{1,200}$/
+    // Where the link cannot be copied for them: shown beside the button, selected, to copy by hand.
+    // (Never a pop-up: the game asks for this, and it must not be able to cover the page.)
+    var linkBox = document.getElementById('play-invite-link')
+    function show(l, focus) {
+      linkBox.value = l
+      linkBox.hidden = false
+      if (!focus) return
+      linkBox.focus()
+      linkBox.select()
+    }
+    window.addEventListener('message', function (e) {
+      var d = e.data
+      if (e.source !== frame.contentWindow || !d || (d.mirgOnline !== 'lobby' && d.mirgOnline !== 'show') || typeof d.link !== 'string') return
+      var m = own.exec(d.link)
+      if (!m || m[1] !== name) return
+      link = d.link
+      button.hidden = false
+      if (d.mirgOnline === 'show') show(link, true)
+      else if (!linkBox.hidden) show(link, false)
+    })
+    button.addEventListener('click', function () {
+      if (!link) return
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+        navigator.share({ title: t, text: 'Join my game of ' + t, url: link }).catch(function () {})
+        return
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(function () { say('Invite link copied') }, function () { show(link, true) })
+      } else {
+        show(link, true)
       }
     })
   }

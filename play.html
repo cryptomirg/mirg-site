@@ -40,7 +40,7 @@
       <section>
         <div class="wrap">
           <div class="play-frame" id="play-frame">
-            <iframe id="play-game" title="The game" allow="fullscreen; gamepad; autoplay" allowfullscreen sandbox="allow-scripts allow-same-origin allow-pointer-lock"></iframe>
+            <iframe id="play-game" title="The game" allow="fullscreen; gamepad; autoplay; clipboard-write; web-share" allowfullscreen sandbox="allow-scripts allow-same-origin allow-pointer-lock"></iframe>
             <button class="play-exit" id="play-exit" type="button" aria-label="Exit full screen" hidden>×</button>
             <div class="play-missing" id="play-missing" hidden>
               <strong id="play-missing-title">This game isn't shared any more.</strong>
@@ -49,6 +49,8 @@
           </div>
           <div class="play-bar">
             <button class="btn" id="play-full" type="button">Full screen</button>
+            <button class="btn primary" id="play-invite" type="button" hidden>Invite a friend</button>
+            <input id="play-invite-link" readonly hidden aria-label="Invite link to send a friend" style="width: 24em; max-width: 100%; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 14px" />
             <button class="btn" id="play-share" type="button" hidden>Share</button>
             <span class="spacer"></span>
             <span class="play-made" id="play-made">This game was made by describing it to Mirg.</span>
@@ -116,6 +118,6 @@
     <script src="site.js?v=34"></script>
     <script src="recs.js?v=4"></script>
     <script src="apphost.js?v=6"></script>
-    <script src="play.js?v=17"></script>
+    <script src="play.js?v=18"></script>
   </body>
 </html>

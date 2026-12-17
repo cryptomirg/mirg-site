@@ -3160,13 +3160,16 @@ The Share button at the top gives the user a link anyone can open on a computer 
 
 /** What the agent is told: anything (with apps on), a game, or an app for an older app project. */
 const systemFor = (p) => (appsOn() ? ANY_SYSTEM : p && p.kind === 'app' ? APP_SYSTEM : SYSTEM)
-/** A game or an app, as it will be shared: an app is one that uses the Mirg app toolkit. */
+/** A game or an app, as it will be shared: the maker's pick (or Mirg's guess), else an app when it uses the Mirg app toolkit. */
 function kindOf(p) {
   if (!p) return 'game'
-  if (usesToolkit(p)) return 'app'
-  return p.kind === 'app' ? 'app' : 'game'
+  if (p.kind === 'app' || p.kind === 'game') return p.kind
+  return usesToolkit(p) ? 'app' : 'game'
 }
-/** An app built on Mirg's toolkit (saving, sign-in, AI) is always an app: only apps get the toolkit's host. */
+/**
+ * Whether it uses Mirg's app toolkit (saving, sign-in, AI). Shared as a game or an app, it is hosted
+ * like an app (the toolkit needs Mirg's page around it), so it plays on mirg.ai, not in the iPhone app.
+ */
 function usesToolkit(p) {
   if (!p || !appsOn()) return false
   return Object.keys(p.files)
@@ -6710,9 +6713,9 @@ function codeForSuggestion(files) {
   }
   return out.slice(0, 24000)
 }
-async function suggestDetails(withDescription) {
-  const title = titleOf(project.files) || project.name
-  return call('POST', '/share/suggest', { title, code: codeForSuggestion(project.files), description: withDescription })
+async function suggestDetails(withDescription, p = project) {
+  const title = titleOf(p.files) || p.name
+  return call('POST', '/share/suggest', { title, code: codeForSuggestion(p.files), description: withDescription })
 }
 $('share-describe').onclick = async () => {
   const b = $('share-describe')
@@ -6891,36 +6894,41 @@ $('share').onclick = async () => {
     $('share-url').value = shared.url
     $('share-open').href = shared.url
     $('share-listed').checked = shared.listed !== false
-    $('share-phone').checked = Boolean(shared.phone)
   }
-  // Game or app: what it was shared as, what the maker picked, or Mirg's guess (below). Built on the
-  // toolkit, it is an app and cannot be changed.
+  // In the Mirg iPhone app once it passes Mirg's phone check, unless the maker said no.
+  $('share-phone').checked = !(shared && shared.phoneOptOut)
+  showPhoneStatus(null)
+  // Game or app: what the maker picked, or Mirg's guess (below), or (never picked) an app when it
+  // uses the toolkit. The maker can always change it.
   $('share-kind-row').hidden = !appsOn()
-  $('share-kind').disabled = usesToolkit(project)
-  $('share-kind-note').textContent = usesToolkit(project) ? 'It saves or uses AI through Mirg, so it is shared as an app.' : ''
+  setKindNote('')
   showShareKind()
   $('share-go').disabled = false
   // Tags and description as last shared; a game with no tags yet gets Mirg's suggestions.
   shareTags = shared && Array.isArray(shared.tags) ? shared.tags.slice(0, TAGS_MAX) : []
   $('share-description').value = (shared && shared.description) || ''
+  descriptionTyped = false
   $('share-tags-note').textContent = ''
   renderTags()
   $('sharebox').showModal()
+  // Shared already: what Mirg has for it now, the description it wrote and the phone check.
+  if (shared) refreshShareDetails(project, true)
   // Mirg's AI suggests tags for something not tagged yet, and whether it is a game or an app for
   // something not shared or picked yet (like the tags, the maker can change it).
-  const guessKind = appsOn() && !shared && !project.kind && !usesToolkit(project)
+  const guessKind = appsOn() && !shared && !project.kind
   if (!shareTags.length || guessKind) {
     const asked = project
     if (!shareTags.length) $('share-tags-note').textContent = 'Suggesting tags…'
-    if (guessKind) $('share-kind-note').textContent = 'Mirg is checking…'
+    if (guessKind) setKindNote('Mirg is checking…')
     suggestDetails(false)
       .then((out) => {
         if (project !== asked) return
-        if (guessKind && !project.kind) {
+        if (guessKind && !project.kind && !project.share) {
           project.kind = out.kind === 'app' ? 'app' : 'game'
           save()
           showShareKind()
-          $('share-kind-note').textContent = 'Mirg\'s guess. Change it if it is wrong.'
+          renderShareMore()
+          setKindNote('Mirg\'s guess. Change it if it is wrong.')
         }
         if (shareTags.length) return
         for (const t of out.tags || []) addTag(t)
@@ -6928,36 +6936,73 @@ $('share').onclick = async () => {
       })
       .catch(() => {
         $('share-tags-note').textContent = ''
-        if (guessKind) $('share-kind-note').textContent = ''
+        if (guessKind) setKindNote('')
       })
   }
   if (project.cover) showSharePicture(project.cover, 'Your picture. It shows on mirg.ai.')
   else await takeSharePicture()
 }
-/** The Share window's wording for a game or an app. The phone tick is for the iPhone app, which shows games only. */
+/** Whether the maker typed in the description box since the Share window opened. */
+let descriptionTyped = false
+$('share-description').addEventListener('input', () => (descriptionTyped = true))
+/** The note under "Game or app": Mirg's guess, and for a project on the toolkit, where it plays. */
+function setKindNote(text) {
+  const toolkit = usesToolkit(project) ? "It uses Mirg's sign-in, saving or AI: it plays on mirg.ai, not in the iPhone app." : ''
+  $('share-kind-note').textContent = [text, toolkit].filter(Boolean).join(' ')
+}
+/** Under the iPhone tick: whether it is in the Mirg iPhone app, from Mirg's phone check. */
+function showPhoneStatus(details) {
+  const status = details && details.phoneStatus
+  const reasons = details && Array.isArray(details.phoneReasons) ? details.phoneReasons.filter((r) => typeof r === 'string' && r) : []
+  let text = ''
+  if (status === 'in') text = 'In the Mirg iPhone app.'
+  else if (status === 'waiting') text = "Waiting for Mirg's phone check."
+  else if (status === 'not_passed') text = 'Not in the iPhone app yet' + (reasons.length ? ': ' + reasons.join(', ') : '') + '.'
+  $('share-phone-status').textContent = text
+  $('share-phone-status').hidden = !text
+}
+/**
+ * What Mirg has for a shared project (POST /share/details/get): the phone check's status and, when
+ * `fillDescription` and the box is still empty and untouched, the description Mirg wrote for it.
+ * Failures are ignored (an older server has no such route).
+ */
+function refreshShareDetails(p, fillDescription) {
+  if (!p.share) return
+  call('POST', '/share/details/get', { slug: p.share.slug })
+    .then((d) => {
+      if (project !== p || !$('sharebox').open || !d) return
+      if (fillDescription && typeof d.description === 'string' && d.description.trim() && !descriptionTyped && !$('share-description').value.trim()) {
+        $('share-description').value = d.description.trim().slice(0, 300)
+      }
+      showPhoneStatus(d)
+    })
+    .catch(() => undefined)
+}
+/** The Share window's wording for a game or an app. The iPhone tick is for games not on the toolkit: the iPhone app shows only those. */
 function showShareKind() {
   const isApp = kindOf(project) === 'app'
   const shared = project.share
   $('share-kind').value = isApp ? 'app' : 'game'
   $('share-title').textContent = isApp ? 'Share your app' : 'Share your game'
   $('share-lead').textContent = isApp ? 'Anyone with the link can use it, on a computer or a phone.' : 'Anyone with the link can play it, on a computer or a phone.'
-  $('share-phone').closest('label').hidden = isApp
+  $('share-phone-row').hidden = isApp || usesToolkit(project)
   $('share-description').placeholder = isApp ? 'What does the app do, and who is it for?' : 'What do you do in the game, and what makes it fun?'
-  $('share-description-hint').textContent = isApp ? 'optional, shown under the app' : 'optional, shown under the game'
+  $('share-description-hint').textContent = isApp ? 'shown under the app; if empty, Mirg writes one' : 'shown under the game; if empty, Mirg writes one'
   $('share-go').textContent = shared ? (isApp ? 'Update shared app' : 'Update shared game') : 'Share'
 }
 $('share-kind').onchange = () => {
-  if (!project || usesToolkit(project)) return
+  if (!project) return
   project.kind = $('share-kind').value === 'app' ? 'app' : 'game'
   save()
-  $('share-kind-note').textContent = ''
+  setKindNote('')
   showShareKind()
+  renderShareMore()
 }
 $('share-close').onclick = () => $('sharebox').close()
 
 /** What the "Make it work on phones" button asks the agent to do (as in the app). */
 const PHONE_REQUEST =
-  'Make this game work well on phones, because people will open its share link on one. Keep the keyboard and mouse controls, and add touch controls that suit this game (tap, swipe or large on-screen buttons that show only on touch devices). Fill the screen, handle rotation, keep important things clear of the notch, and start sound on the first touch. Check it in the phone preview with touch input. When it works, remind me to press "Update shared game" in the Share window so the link gets the new version, and to tick "It works on phones" there so it shows in the Mirg Games iPhone app.'
+  'Make this game work well on phones, because people will open its share link on one. Keep the keyboard and mouse controls, and add touch controls that suit this game (tap, swipe or large on-screen buttons that show only on touch devices). Fill the screen, handle rotation, keep important things clear of the notch, and start sound on the first touch. Check it in the phone preview with touch input. When it works, remind me to press "Update shared game" in the Share window, so the link gets the new version and Mirg checks it for the Mirg iPhone app.'
 
 /** Whether a game uses Mirg's leaderboards (the MirgScores helper). */
 const usesLeaderboards = (p) => Object.keys(p.files).some((f) => /\.(html?|m?js)$/i.test(f) && p.files[f].includes('MirgScores'))
@@ -7056,8 +7101,13 @@ $('share-form').onsubmit = async (e) => {
   try {
     const title = titleOf(p.files) || p.name
     const kind = kindOf(p)
-    const permissions = kind === 'app' ? appPermissions(p.files) : []
-    const info = JSON.stringify(kind === 'app' ? { title, madeWith: 'Mirg', kind, permissions } : { title, madeWith: 'Mirg' })
+    // On the toolkit, a game is hosted like an app (and kept out of the iPhone app), so it asks
+    // visitors about the same devices; it is still listed and worded as a game (shown).
+    const toolkit = usesToolkit(p)
+    const permissions = kind === 'app' || toolkit ? appPermissions(p.files) : []
+    const info = JSON.stringify(
+      kind === 'app' ? { title, madeWith: 'Mirg', kind, permissions } : toolkit ? { title, madeWith: 'Mirg', kind: 'game', shown: 'game', toolkit: true, permissions } : { title, madeWith: 'Mirg' }
+    )
     // LICENSES.txt, when there is one, goes with it up to date (the code libraries the page loads now).
     const bodies = Object.assign({}, p.files[LICENSES_FILE] !== undefined ? withLicenses(p.files) : p.files, assetFiles(p), { 'mirg-share.json': info })
     // The game's card on the games page.
@@ -7070,7 +7120,19 @@ $('share-form').onsubmit = async (e) => {
       addTag(pending)
       $('share-tag-input').value = ''
     }
-    const opts = { listed: $('share-listed').checked, phone: kind === 'app' ? false : $('share-phone').checked, tags: shareTags.slice(), description: $('share-description').value.trim(), kind, permissions }
+    // Every shared game or app has a description: with the box empty, Mirg's AI writes one first (it
+    // shows in the box, to edit and Update). Taking over 10 seconds or failing, it is shared without
+    // one, and Mirg's server writes one within a few minutes.
+    if (!$('share-description').value.trim()) {
+      $('share-progress').textContent = 'Writing a description…'
+      const out = await Promise.race([suggestDetails(true, p).catch(() => null), sleep(10_000).then(() => null)])
+      const written = out && typeof out.description === 'string' ? out.description.trim().slice(0, 300) : ''
+      if (written && project === p && !$('share-description').value.trim()) $('share-description').value = written
+    }
+    // The iPhone tick is for games not on the toolkit; unticked, the maker said no to the iPhone app.
+    const phoneGame = kind === 'game' && !toolkit
+    const opts = { listed: $('share-listed').checked, phone: phoneGame && $('share-phone').checked, tags: shareTags.slice(), description: $('share-description').value.trim(), kind, permissions, toolkit }
+    if (phoneGame) opts.phoneOptOut = !$('share-phone').checked
     $('share-progress').textContent = 'Uploading ' + files.length + ' files…'
     const start = await call('POST', '/share/start', Object.assign({ slug: p.share ? p.share.slug : undefined, title, files }, opts))
     let done = 0
@@ -7092,15 +7154,22 @@ $('share-form').onsubmit = async (e) => {
       if (!p.share) await call('DELETE', '/share/' + encodeURIComponent(start.slug)).catch(() => undefined)
       throw err
     }
+    // Mirg's checks of the new version (description, the phone check), started now rather than on
+    // the server's next round. The answer does not matter.
+    fetch(SUPABASE + '/functions/v1/share-review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug: start.slug }) }).catch(() => {})
     p.share = Object.assign({ slug: start.slug, url: start.url }, opts)
     if (project === p) checkComments()
     save()
     renderShareMore()
-    $('share-progress').textContent = 'Shared. Anyone with this link can play it:'
+    $('share-progress').textContent = kind === 'app' ? 'Shared. Anyone with this link can use it:' : 'Shared. Anyone with this link can play it:'
     $('share-url').value = start.url
     $('share-open').href = start.url
     $('share-link').hidden = false
-    $('share-go').textContent = 'Update shared game'
+    if (project === p) {
+      showShareKind()
+      showPhoneStatus(null)
+      refreshShareDetails(p, false)
+    }
   } catch (err) {
     $('share-error').textContent = err.message
     $('share-error').hidden = false

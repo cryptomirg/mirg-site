@@ -11,7 +11,9 @@
   var creatorHead = document.getElementById('creator-name')
   function get(path) {
     return fetch(REST + path, { headers: { apikey: KEY, authorization: 'Bearer ' + KEY } }).then(function (r) {
-      // A server from before apps has no "kind" for each share: ask again without it (all games).
+      // A server from before descriptions or apps has no "description" or "kind" for each share: ask
+      // again without it (no descriptions; all games).
+      if (!r.ok && /,description\b/.test(path)) return get(path.replace(/,description\b/, ''))
       if (!r.ok && /[,=]kind\b/.test(path)) return get(path.replace(/,kind\b/, ''))
       if (!r.ok) throw new Error('list failed')
       return r.json()
@@ -80,9 +82,27 @@
     if (label) pic.appendChild(badge('game-type', label))
     a.appendChild(pic)
     a.appendChild(name)
+    describe(box, a, game.description)
     box.appendChild(a)
     if (showBy && game.handle) box.appendChild(byline(game))
     return box
+  }
+  /**
+   * What it is, in the maker's words (or Mirg's): over the bottom of the picture when the card is
+   * hovered or focused, under the title on touch screens (styles.css). Cards without one stay as they were.
+   */
+  function describe(box, a, text) {
+    text = typeof text === 'string' ? text.trim() : ''
+    if (!text) return
+    var desc = document.createElement('div')
+    desc.className = 'game-desc'
+    // The lines are cut short inside, so the padding around them stays clear.
+    var lines = document.createElement('span')
+    lines.className = 'game-desc-text'
+    lines.textContent = text
+    desc.appendChild(lines)
+    a.appendChild(desc)
+    box.classList.add('with-desc')
   }
   function show(games, showBy) {
     grid.textContent = ''
@@ -107,7 +127,7 @@
       .toLowerCase()
   }
 
-  var FIELDS = 'slug,title,created_at,updated_at,plays,plays_today,handle,category,tags,kind'
+  var FIELDS = 'slug,title,created_at,updated_at,plays,plays_today,handle,category,tags,description,kind'
   function date(text) {
     return Date.parse(text) || 0
   }
@@ -354,7 +374,12 @@
           })
         render()
         if (forYou && window.mirgRecs) {
-          window.mirgRecs.show({ box: forYou, list: document.getElementById('games-foryou-list'), count: 8 }).then(function (shown) {
+          // The suggestions' descriptions, from the list already here.
+          var descriptions = {}
+          games.forEach(function (g) {
+            if (g.description) descriptions[g.slug] = g.description
+          })
+          window.mirgRecs.show({ box: forYou, list: document.getElementById('games-foryou-list'), count: 8, descriptions: descriptions }).then(function (shown) {
             if (shown) forYou.dataset.shown = '1'
             render()
           })

@@ -132,12 +132,15 @@
   // An app: it stays inside this page on every device, because this page keeps its data and its
   // visitors' sign-in for it (apphost.js). Before it loads, Mirg asks the visitor about any device it
   // wants (microphone, camera, location): the frame can only be given them before it opens.
+  // A game on Mirg's app toolkit (sign-in, saving, AI) is hosted the same way, and keeps the game's words.
   function startApp(info, t) {
-    document.querySelectorAll('[data-kind-word]').forEach(function (el) { el.textContent = el.getAttribute('data-kind-word') })
-    var commentBox = document.getElementById('comment-body')
-    if (commentBox) commentBox.placeholder = 'Say something about this app…'
-    document.getElementById('play-made').textContent = 'This app was made by describing it to Mirg.'
-    frame.title = 'The app'
+    if (info.shown !== 'game') {
+      document.querySelectorAll('[data-kind-word]').forEach(function (el) { el.textContent = el.getAttribute('data-kind-word') })
+      var commentBox = document.getElementById('comment-body')
+      if (commentBox) commentBox.placeholder = 'Say something about this app…'
+      document.getElementById('play-made').textContent = 'This app was made by describing it to Mirg.'
+      frame.title = 'The app'
+    }
     var phone = matchMedia('(pointer: coarse)').matches
     // Each app runs at its own address (see MirgAppHost.originFor), apart from every other app.
     Promise.all([MirgAppHost.askPermissions(name, t, Array.isArray(info.permissions) ? info.permissions : []), MirgAppHost.originFor(name)]).then(function (got) {

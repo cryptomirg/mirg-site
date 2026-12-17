@@ -13,7 +13,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <link rel="canonical" href="https://mirg.ai/create" />
     <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="create.css?v=37" />
+    <link rel="stylesheet" href="create.css?v=38" />
   </head>
   <body>
     <!-- Start: describe a game, or open one made before. -->
@@ -324,12 +324,15 @@
           <p class="fine" id="share-tags-note"></p>
         </div>
         <div class="share-field">
-          <label for="share-description">Description <span class="fine" id="share-description-hint">optional, shown under the game</span></label>
+          <label for="share-description">Description <span class="fine" id="share-description-hint">shown under the game; if empty, Mirg writes one</span></label>
           <textarea id="share-description" rows="3" maxlength="300" placeholder="What do you do in the game, and what makes it fun?"></textarea>
           <button type="button" class="btn small" id="share-describe">Write it with AI</button>
         </div>
         <label class="check"><input type="checkbox" id="share-listed" checked /> Show it on mirg.ai, where anyone can find it</label>
-        <label class="check"><input type="checkbox" id="share-phone" /> It works on phones</label>
+        <div class="share-phone" id="share-phone-row">
+          <label class="check"><input type="checkbox" id="share-phone" checked /> <span>Show it in the Mirg iPhone app <span class="fine">if it passes Mirg's phone check</span></span></label>
+          <p class="fine" id="share-phone-status" hidden></p>
+        </div>
         <p class="fine" id="share-progress"></p>
         <p class="error" id="share-error" hidden></p>
         <div class="link" id="share-link" hidden>
@@ -400,6 +403,6 @@
 
     <script src="site.js?v=34"></script>
     <script src="apphost.js?v=6"></script>
-    <script type="module" src="create.js?v=56"></script>
+    <script type="module" src="create.js?v=57"></script>
   </body>
 </html>

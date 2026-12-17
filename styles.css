@@ -1814,6 +1814,62 @@ html.play-filled body {
   right: 8px;
   bottom: 8px;
 }
+/* What a game or app is (games.js, recs.js). On touch screens: under the title, 2 lines at most. */
+.game-desc {
+  margin: -6px 0 0;
+  padding: 0 14px 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.game-desc-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+/* Where a pointer can hover: over the bottom of the picture while the card is hovered or focused, 3 lines at most. */
+@media (hover: hover) {
+  .with-desc .game-open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .with-desc .game-thumb,
+  .with-desc .game-desc {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .with-desc .game-desc {
+    align-self: end;
+    z-index: 1;
+    margin: 0;
+    padding: 26px 12px 10px;
+    color: #fff;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.82) calc(100% - 26px), rgba(0, 0, 0, 0));
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 0.15s, transform 0.15s;
+    pointer-events: none;
+  }
+  .with-desc .game-desc-text {
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+  .with-desc:hover .game-desc,
+  .with-desc:focus-within .game-desc {
+    opacity: 1;
+    transform: none;
+  }
+  .with-desc .game-type {
+    transition: opacity 0.15s;
+  }
+  .with-desc:hover .game-type,
+  .with-desc:focus-within .game-type {
+    opacity: 0;
+  }
+}
 @media (max-width: 760px) {
   .games-search {
     max-width: none;

@@ -105,7 +105,56 @@
     a.appendChild(name)
     a.appendChild(why)
     box.appendChild(a)
+    describe(box, g.description)
     return box
+  }
+  /** Its description, as on the other game cards (games.js): on hover over the picture, or under the title on touch screens. */
+  function describe(box, text) {
+    text = typeof text === 'string' ? text.trim() : ''
+    var a = box.querySelector('.game-open')
+    if (!text || !a || box.querySelector('.game-desc')) return
+    var desc = document.createElement('div')
+    desc.className = 'game-desc'
+    // The lines are cut short inside, so the padding around them stays clear.
+    var lines = document.createElement('span')
+    lines.className = 'game-desc-text'
+    lines.textContent = text
+    desc.appendChild(lines)
+    a.insertBefore(desc, a.querySelector('.game-why'))
+    box.classList.add('with-desc')
+  }
+  /** Suggestions come without descriptions: from the page's own list when it has one, else asked for once. */
+  function addDescriptions(rows, cards, known) {
+    if (known) {
+      rows.forEach(function (g, i) {
+        describe(cards[i], known[g.slug])
+      })
+      return
+    }
+    var slugs = rows
+      .map(function (g) {
+        return g.slug
+      })
+      .filter(function (slug) {
+        return /^[a-z0-9-]{3,64}$/.test(slug)
+      })
+    if (!slugs.length) return
+    fetch('https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/public_games?select=slug,description&slug=in.(' + slugs.join(',') + ')', {
+      headers: { apikey: KEY, authorization: 'Bearer ' + KEY }
+    })
+      .then(function (r) {
+        return r.ok ? r.json() : []
+      })
+      .then(function (list) {
+        var by = {}
+        list.forEach(function (x) {
+          by[x.slug] = x.description
+        })
+        rows.forEach(function (g, i) {
+          describe(cards[i], by[g.slug])
+        })
+      })
+      .catch(function () {})
   }
 
   // Previewing the site on this computer before the database has recommend_games: real games with
@@ -145,7 +194,8 @@
     },
     /**
      * Fill opts.list with suggestions and show opts.box. opts.current: the game being played.
-     * opts.personalOnly: show nothing to a visitor who has not played anything yet.
+     * opts.personalOnly: show nothing to a visitor who has not played anything yet. opts.descriptions:
+     * the games' descriptions by link name, when the page has them already.
      * Resolves to whether anything was shown.
      */
     show: function (opts) {
@@ -167,9 +217,10 @@
         .then(function (rows) {
           if (!rows.length || (opts.personalOnly && !rows[0].personal)) return false
           opts.list.textContent = ''
-          rows.forEach(function (g) {
-            opts.list.appendChild(card(g))
+          var cards = rows.map(function (g) {
+            return opts.list.appendChild(card(g))
           })
+          if (rows.some(function (g) { return !g.description })) addDescriptions(rows, cards, opts.descriptions)
           opts.box.hidden = false
           return true
         })

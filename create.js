@@ -7196,9 +7196,11 @@ if (!(await finishGoogleSignIn())) {
     if (session()) close()
     else signIn().then(close, () => window.close())
   }
-  // Signed in from an app without a pop-up window (/create?return=/play?g=...): back to the app.
+  // Signed in from an app without a pop-up window (/create?return=/play?g=...): back to the app. The
+  // heart on mirg.ai (favs.js) sends people here too, from the games page (/ with its filters) or a
+  // creator's page (/u/<name>), and saves the game they tapped once they are back.
   const back = new URLSearchParams(location.search).get('return')
-  if (back && /^\/play\?g=[a-z0-9-]{3,64}$/.test(back)) {
+  if (back && (/^\/play\?g=[a-z0-9-]{3,64}$/.test(back) || /^\/(\?[A-Za-z0-9=&%._+-]{0,300})?$/.test(back) || /^\/u\/[a-z0-9_]{2,20}$/.test(back))) {
     if (session()) location.replace(back)
     else signIn().then(() => location.replace(back), () => undefined)
   }

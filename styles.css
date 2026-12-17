@@ -9,6 +9,8 @@
   --accent-strong: #ededed;
   --accent-soft: rgba(255, 255, 255, 0.08);
   --ok: #58d68d;
+  /* The favorite heart, filled (favs.js), the same pink as the iPhone app's. */
+  --fav: #ff375f;
 }
 
 * {
@@ -1881,6 +1883,169 @@ html.play-filled body {
   gap: 14px;
   flex-wrap: wrap;
   margin: 36px 0 70px;
+}
+
+/* ---------- favorites (favs.js) ---------- */
+
+.game-card {
+  position: relative;
+}
+/* The heart on a card's picture: shown on hover where a pointer can hover (always once saved), and
+   always, smaller, on touch screens. */
+.fav-heart {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  transition: opacity 0.15s, transform 0.15s, background-color 0.15s;
+}
+.fav-heart:hover {
+  background: rgba(0, 0, 0, 0.85);
+  transform: scale(1.08);
+}
+.fav-heart:active {
+  transform: scale(0.92);
+}
+.fav-heart:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.fav-heart[aria-pressed='true'],
+.fav-btn[aria-pressed='true'],
+.fav-dialog-heart {
+  color: var(--fav);
+  --fav-fill: var(--fav);
+}
+.fav-heart.pop svg,
+.fav-btn.pop svg {
+  animation: fav-pop 0.35s ease-out;
+}
+@keyframes fav-pop {
+  45% {
+    transform: scale(1.3);
+  }
+}
+@media (hover: hover) {
+  .fav-heart[aria-pressed='false'] {
+    opacity: 0;
+  }
+  .game-card:hover .fav-heart,
+  .game-card:focus-within .fav-heart {
+    opacity: 1;
+  }
+}
+@media (hover: none) {
+  .fav-heart {
+    top: 6px;
+    right: 6px;
+    width: 28px;
+    height: 28px;
+  }
+  .fav-heart svg {
+    width: 15px;
+    height: 15px;
+  }
+  /* A finger-sized target around the small heart. */
+  .fav-heart::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
+}
+/* On the play page: a button with words, beside Share. */
+.fav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.fav-btn svg {
+  width: 17px;
+  height: 17px;
+}
+.games-favs {
+  margin-bottom: 30px;
+}
+/* On a phone: one row of favorites to swipe through, the next card peeking in. */
+@media (max-width: 640px) {
+  .games-favs .games-grid {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 74%;
+    gap: 12px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    margin: 0 -20px;
+    padding: 0 20px 4px;
+    scroll-padding: 0 20px;
+  }
+  .games-favs .games-grid::-webkit-scrollbar {
+    display: none;
+  }
+  .games-favs .game-card {
+    scroll-snap-align: start;
+  }
+  .games-favs .game-card:hover {
+    transform: none;
+  }
+}
+.games-favs-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.games-favs-head .linklike {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 14px;
+}
+.games-favs-head .linklike:hover {
+  color: var(--text);
+}
+.fav-dialog form {
+  gap: 12px;
+}
+.fav-dialog-heart svg {
+  width: 30px;
+  height: 30px;
+}
+.fav-dialog .report-actions {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.fav-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 50;
+  max-width: calc(100vw - 32px);
+  padding: 10px 18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 15px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.2s, transform 0.2s;
+  pointer-events: none;
+}
+.fav-toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 /* ---------- reporting a game ---------- */

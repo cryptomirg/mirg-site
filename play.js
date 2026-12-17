@@ -124,6 +124,7 @@
       else launcher(base + joinQuery, t)
       shareButton(t)
       inviteButton(t)
+      favButton(t, info.kind)
       countPlay()
       suggest(embedded)
       credit()
@@ -160,6 +161,7 @@
     })
     shareButton(t)
     inviteButton(t)
+    favButton(t, info.shown === 'game' ? 'game' : 'app')
     countPlay()
     credit()
     comments()
@@ -392,6 +394,18 @@
         window.prompt('Copy this link:', url)
       }
     })
+  }
+
+  // The heart (favs.js): "Favorite" / "Favorited", saved on the person's Mirg account so it shows on
+  // mirg.ai, in the desktop app and in the iPhone app. Signed out, it asks them to sign in first.
+  function favButton(t, kind) {
+    var favs = window.mirgFavs
+    var share = document.getElementById('play-share')
+    if (!favs || !share) return
+    var button = favs.heart({ slug: name, title: t, kind: kind === 'app' ? 'app' : 'game' }, { label: true })
+    button.id = 'play-fav'
+    share.parentNode.insertBefore(button, share.nextSibling)
+    favs.load()
   }
 
   // Invite a friend: once the game opens an online lobby it tells this page its invite link

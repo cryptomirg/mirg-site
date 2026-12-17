@@ -106,6 +106,8 @@
     a.appendChild(why)
     box.appendChild(a)
     describe(box, g.description)
+    // The heart, as on the other game cards (favs.js).
+    if (window.mirgFavs) box.appendChild(window.mirgFavs.heart(g))
     return box
   }
   /** Its description, as on the other game cards (games.js): on hover over the picture, or under the title on touch screens. */

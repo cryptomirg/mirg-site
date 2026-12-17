@@ -85,6 +85,8 @@
     describe(box, a, game.description)
     box.appendChild(a)
     if (showBy && game.handle) box.appendChild(byline(game))
+    // The heart (favs.js): on the picture's corner, shown on hover where a pointer can hover, always on touch screens.
+    if (window.mirgFavs) box.appendChild(window.mirgFavs.heart(game))
     return box
   }
   /**
@@ -204,6 +206,15 @@
     var typeBox = document.getElementById('games-types')
     // "For you": suggestions for every visitor, from what Mirg knows about them (recs.js).
     var forYou = document.getElementById('games-foryou')
+    // "Favorites": what this person saved with the heart (favs.js), while signed in.
+    var favBox = document.getElementById('games-favs')
+    var favList = document.getElementById('games-favs-list')
+    var favMore = document.getElementById('games-favs-more')
+    var favAll = false
+    var favCards = {}
+    var FAV_ROW = 4
+    // On a phone the shelf is one row to swipe through (styles.css), so it shows them all.
+    var favRow = window.matchMedia ? matchMedia('(max-width: 640px)') : { matches: false }
     // The All games heading carries its own sort and count, so they apply to that list only.
     var allHead = document.getElementById('games-all-head')
     var allTitle = document.getElementById('games-all-title')
@@ -249,6 +260,7 @@
       found.sort(SORTS[sortBox.value])
       var filtered = words.length > 0 || Boolean(type)
       if (forYou) forYou.hidden = filtered || !forYou.dataset.shown
+      renderFavs(filtered)
       grid.textContent = ''
       found.forEach(function (g) {
         g.card = g.card || card(g, true)
@@ -275,6 +287,44 @@
         b.setAttribute('aria-pressed', String(b.dataset.type === type))
       })
     }
+    /**
+     * The Favorites shelf, above everything else: the saved games and apps of the kind picked (All,
+     * Games or Apps), newest first, one row until "Show all". Hidden while searching or on a tag, and
+     * when there are none (or no one is signed in).
+     */
+    function renderFavs(filtered) {
+      if (!favBox || !window.mirgFavs) return
+      var list = window.mirgFavs.list().filter(function (g) {
+        return !kind || (g.kind || 'game') === kind
+      })
+      favBox.hidden = filtered || !list.length
+      if (favBox.hidden) return
+      // A game already in the public list is shown with its numbers from there.
+      var bySlug = {}
+      games.forEach(function (g) {
+        bySlug[g.slug] = g
+      })
+      favList.textContent = ''
+      list.slice(0, favAll || favRow.matches ? list.length : FAV_ROW).forEach(function (f) {
+        favCards[f.slug] = favCards[f.slug] || card(bySlug[f.slug] || f, true)
+        favList.appendChild(favCards[f.slug])
+      })
+      favMore.hidden = favRow.matches || list.length <= FAV_ROW
+      favMore.textContent = favAll ? 'Show fewer' : 'Show all ' + list.length
+    }
+    if (favMore)
+      favMore.addEventListener('click', function () {
+        favAll = !favAll
+        render()
+      })
+    if (favRow.addEventListener) favRow.addEventListener('change', function () { render() })
+    if (window.mirgFavs) {
+      // A heart tapped anywhere on the page (or the list read once signed in) updates the shelf.
+      window.mirgFavs.onChange(function () {
+        render()
+      })
+    }
+
     /** The row of tags for what is shown: games' most played tags, or the apps' most used ones. */
     function renderTags() {
       var tags
@@ -373,6 +423,7 @@
             render()
           })
         render()
+        if (window.mirgFavs && window.mirgFavs.signedIn()) window.mirgFavs.load().then(render)
         if (forYou && window.mirgRecs) {
           // The suggestions' descriptions, from the list already here.
           var descriptions = {}

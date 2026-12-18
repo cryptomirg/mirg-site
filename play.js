@@ -160,6 +160,7 @@
         tab()
         document.addEventListener('mirg-words', tab)
       })
+      appNudge.game = info.kind !== 'app' || info.shown === 'game'
       if (info.kind === 'app' && window.MirgAppHost) return startApp(info, t)
       // Phones and tablets: iPhone Safari does not pass taps to a game embedded from play.mirg.ai
       // (tested Nov 2026: every way of embedding it), so the game opens on its own page instead,
@@ -170,6 +171,7 @@
       shareButton(t)
       inviteButton(t)
       favButton(t, info.kind)
+      remix(t, info.kind === 'app' ? 'app' : 'game')
       countPlay()
       suggest(embedded)
       credit()
@@ -202,11 +204,14 @@
       MirgAppHost.attach({ frame: frame, slug: name, title: t, origin: origin })
       // On a phone the app fills the screen, with the × to come back to the page.
       if (phone) fill(true)
-      frame.src = origin + '/' + name + '/' + joinQuery
+      // A link to an app can carry its own data after # (a whole wheel, a whole bill): hand it on.
+      var appHash = /^#[A-Za-z0-9_=-]{1,30000}$/.test(location.hash) ? location.hash : ''
+      frame.src = origin + '/' + name + '/' + joinQuery + appHash
     })
     shareButton(t)
     inviteButton(t)
     favButton(t, info.shown === 'game' ? 'game' : 'app')
+    remix(t, info.shown === 'game' ? 'game' : 'app')
     countPlay()
     credit()
     comments()
@@ -388,6 +393,159 @@
     })
   }
 
+  // ---------- the Mirg iPhone app ----------
+  // On an iPhone, once someone has played a while, a small card at the bottom of this page offers the
+  // Mirg iPhone app, where the games checked for phones play full screen, free and with no ads. Safari's
+  // own banner at the top (the apple-itunes-app tag in play.html) offers it too.
+  // Only in an iPhone's browser: never on a computer, an iPad (its Safari says it is a Mac), Android, or
+  // inside the Mirg iPhone app (it plays games at play.mirg.ai and apps at /iphone-app, never this page,
+  // and its own requests say MirgGames in the user agent).
+  // "Played a while": back on this page a minute or more after opening a game on its own page (how
+  // phones play), or closing a game that filled the screen (the ×) after a minute or more. Shown at
+  // most once a day; "Not now" or "Get the app" keeps it away for 30 days.
+  var appNudge = (function () {
+    var APP_STORE = 'https://apps.apple.com/us/app/mirg/id6830929948'
+    var PLAYED = 60 * 1000
+    var DAY = 24 * 60 * 60 * 1000
+    var ua = navigator.userAgent || ''
+    var iphone = /\b(iPhone|iPod)\b/.test(ua) && !/MirgGames|MirgApp/.test(ua)
+    function read(store, key) {
+      try {
+        return window[store].getItem(key)
+      } catch (e) {
+        return null
+      }
+    }
+    function write(store, key, value) {
+      try {
+        if (value === null) window[store].removeItem(key)
+        else window[store].setItem(key, value)
+      } catch (e) {}
+    }
+    function state() {
+      try {
+        return JSON.parse(read('localStorage', 'mirg-app-nudge') || '{}') || {}
+      } catch (e) {
+        return {}
+      }
+    }
+    function remember(change) {
+      var s = state()
+      for (var k in change) s[k] = change[k]
+      write('localStorage', 'mirg-app-nudge', JSON.stringify(s))
+    }
+    // How many games the iPhone app lists (the same list it reads): a true number, or none.
+    function gameCount() {
+      var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
+      var asked = fetch('https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/public_games?select=slug&phone=eq.true&phone_ok=eq.true&kind=eq.game&limit=1000', {
+        headers: { apikey: KEY, authorization: 'Bearer ' + KEY }
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : null
+        })
+        .then(function (rows) {
+          return Array.isArray(rows) ? rows.length : 0
+        })
+        .catch(function () {
+          return 0
+        })
+      var late = new Promise(function (resolve) {
+        setTimeout(function () { resolve(0) }, 2500)
+      })
+      return Promise.race([asked, late])
+    }
+    function styles() {
+      if (document.getElementById('app-nudge-style')) return
+      var css = document.createElement('style')
+      css.id = 'app-nudge-style'
+      css.textContent =
+        '.app-nudge{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:50;max-width:480px;margin:0 auto;' +
+        'display:grid;grid-template-columns:auto 1fr;gap:10px 12px;align-items:center;padding:14px;border:1px solid var(--border);border-radius:16px;' +
+        'background:var(--panel);color:var(--text);box-shadow:0 10px 40px rgba(0,0,0,.55);animation:app-nudge-in .25s ease-out}' +
+        '.app-nudge img{width:48px;height:48px;border-radius:11px}' +
+        '.app-nudge strong{display:block;font-size:16px;line-height:1.3}' +
+        '.app-nudge-text span{display:block;color:var(--muted);font-size:14px;line-height:1.4;margin-top:2px}' +
+        '.app-nudge-actions{grid-column:1/-1;display:flex;gap:10px}' +
+        '.app-nudge-actions .btn{flex:1;padding:10px 14px;font-size:15px}' +
+        '@keyframes app-nudge-in{from{transform:translateY(16px);opacity:0}to{transform:none;opacity:1}}' +
+        '@media (prefers-reduced-motion:reduce){.app-nudge{animation:none}}'
+      document.head.appendChild(css)
+    }
+    function close(quiet) {
+      var card = document.getElementById('app-nudge')
+      if (card) card.remove()
+      if (quiet) remember({ quietUntil: Date.now() + 30 * DAY })
+    }
+    function show() {
+      if (!iphone || document.getElementById('app-nudge') || document.documentElement.classList.contains('play-filled')) return
+      var s = state()
+      if ((s.quietUntil && Date.now() < s.quietUntil) || (s.shownAt && Date.now() - s.shownAt < DAY)) return
+      remember({ shownAt: Date.now() })
+      gameCount().then(function (n) {
+        if (document.getElementById('app-nudge') || document.documentElement.classList.contains('play-filled')) return
+        styles()
+        var card = document.createElement('aside')
+        card.className = 'app-nudge'
+        card.id = 'app-nudge'
+        card.setAttribute('aria-labelledby', 'app-nudge-title')
+        var icon = new Image()
+        icon.src = 'assets/icon.png?v=2'
+        icon.alt = ''
+        var text = document.createElement('div')
+        text.className = 'app-nudge-text'
+        var title = document.createElement('strong')
+        title.id = 'app-nudge-title'
+        title.textContent = 'Play more like this in the Mirg app'
+        var line = document.createElement('span')
+        // Only a number big enough to mean something, and always the real one.
+        line.textContent = (n >= 10 ? n + ' games checked for iPhone. ' : '') + 'Free, no ads.'
+        text.appendChild(title)
+        text.appendChild(line)
+        var actions = document.createElement('div')
+        actions.className = 'app-nudge-actions'
+        var later = document.createElement('button')
+        later.type = 'button'
+        later.className = 'btn'
+        later.textContent = 'Not now'
+        later.addEventListener('click', function () { close(true) })
+        var get = document.createElement('a')
+        get.className = 'btn primary'
+        get.href = APP_STORE
+        get.textContent = 'Get the app'
+        get.addEventListener('click', function () { close(true) })
+        actions.appendChild(later)
+        actions.appendChild(get)
+        card.appendChild(icon)
+        card.appendChild(text)
+        card.appendChild(actions)
+        document.body.appendChild(card)
+      })
+    }
+    // Back from a game opened on its own page: the browser's back button brings this page back
+    // (from its memory, or loaded again), with the time the game was opened kept for this tab.
+    window.addEventListener('pageshow', function () {
+      var at = Number(read('sessionStorage', 'mirg-app-nudge-left'))
+      write('sessionStorage', 'mirg-app-nudge-left', null)
+      if (at && Date.now() - at >= PLAYED && Date.now() - at < 3 * 60 * 60 * 1000) show()
+    })
+    var filledAt = 0
+    return {
+      /** The game is opening on its own page (the big Play button). */
+      leaving: function () {
+        if (iphone) write('sessionStorage', 'mirg-app-nudge-left', String(Date.now()))
+      },
+      /** The game filled the screen (on) or was closed with the × (off). */
+      filled: function (on) {
+        if (on) return void (filledAt = Date.now())
+        var played = filledAt && Date.now() - filledAt >= PLAYED
+        filledAt = 0
+        if (played && appNudge.game) show()
+      },
+      /** Whether this page is a game (the card says "play"): set once the page knows. */
+      game: false
+    }
+  })()
+
   // Full screen: real full screen on computers; on phones the game fills the window instead.
   var box = document.getElementById('play-frame')
   var exit = document.getElementById('play-exit')
@@ -395,6 +553,7 @@
     box.classList.toggle('filled', on)
     document.documentElement.classList.toggle('play-filled', on)
     exit.hidden = !on
+    appNudge.filled(on)
   }
   // The game's picture with a big Play button, which opens the game on its own page.
   function launcher(base, t) {
@@ -414,6 +573,7 @@
     button.textContent = '▶ Play'
     a.appendChild(pic)
     a.appendChild(button)
+    a.addEventListener('click', appNudge.leaving)
     document.getElementById('play-frame').appendChild(a)
   }
 
@@ -451,6 +611,272 @@
     button.id = 'play-fav'
     share.parentNode.insertBefore(button, share.nextSibling)
     favs.load()
+  }
+
+  // ---------- remix ----------
+  // Remix: copy someone's shared game into your own project and make it yours, with credit to its
+  // maker (docs/remix-phase1-api.md). game_remix_info answers anyone: whether this is a remix (the
+  // credit line under the title), how many remixes it has, and whether a visitor may remix it or ask
+  // its maker. Signed in, the account API's /remix/state decides the button beside the heart: Remix
+  // (Make a copy, on their own game), Ask the maker, or a greyed-out Asked. Signed out, the button
+  // signs them in first (the web builder's sign-in, as the heart does) and they come back here.
+  // game_remix_info answers nothing while the game is held or taken down, so then there's no button.
+  var SESSION_KEY = 'mirg-web-session'
+  /** Where they remixed last time: 'web' or 'desktop', offered first next time. */
+  var WHERE_KEY = 'mirg-remix-where'
+  /** The button pressed before signing in, carried on once they are back (for half an hour). */
+  var REMIX_PENDING_KEY = 'mirg-remix-pending'
+  var SLUG = /^[a-z0-9-]{3,64}$/
+  var HANDLE = /^[a-z0-9_]{2,20}$/
+  function keep(key, value) {
+    try {
+      if (value === undefined) return localStorage.getItem(key)
+      if (value === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, value)
+    } catch (e) {}
+    return null
+  }
+  function remixSession() {
+    try {
+      var s = JSON.parse(keep(SESSION_KEY) || 'null')
+      return s && s.accessToken && s.refreshToken ? s : null
+    } catch (e) {
+      return null
+    }
+  }
+  // A valid sign-in, refreshed if it is about to run out; null when there is none (as favs.js).
+  function remixToken() {
+    var s = remixSession()
+    if (!s) return Promise.resolve(null)
+    if (s.expiresAt - Date.now() > 60000) return Promise.resolve(s.accessToken)
+    var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
+    return fetch(API + '/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST',
+      headers: { apikey: KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ refresh_token: s.refreshToken })
+    })
+      .then(function (r) {
+        if (r.status === 400 || r.status === 401) keep(SESSION_KEY, null)
+        return r.ok ? r.json() : null
+      })
+      .then(function (d) {
+        if (!d || !d.access_token) return null
+        keep(SESSION_KEY, JSON.stringify({ accessToken: d.access_token, refreshToken: d.refresh_token, expiresAt: Date.now() + (d.expires_in || 3600) * 1000, email: (d.user && d.user.email) || s.email }))
+        return d.access_token
+      })
+      .catch(function () {
+        return null
+      })
+  }
+  /** The account API, signed in. Its errors carry the HTTP status and Mirg's error type. */
+  function account(path, body) {
+    return remixToken().then(function (tk) {
+      if (!tk) {
+        var e = new Error('signed out')
+        e.status = 401
+        throw e
+      }
+      return fetch(API + '/functions/v1/api' + path, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + tk, 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        return r.json().catch(function () { return {} }).then(function (out) {
+          if (!r.ok) {
+            // A sign-in the server no longer takes: forget it, so signing in again doesn't send them straight back.
+            if (r.status === 401) keep(SESSION_KEY, null)
+            var e = new Error((out.error && out.error.message) || 'That did not work. Try again.')
+            e.status = r.status
+            e.type = out.error && out.error.type
+            throw e
+          }
+          return out
+        })
+      })
+    })
+  }
+  // A short note at the bottom of the page, in the same place as the heart's (favs.js).
+  var noteTimer = null
+  function say(text) {
+    var note = document.getElementById('fav-toast')
+    if (!note) {
+      note = document.createElement('div')
+      note.id = 'fav-toast'
+      note.className = 'fav-toast'
+      note.setAttribute('role', 'status')
+      document.body.appendChild(note)
+    }
+    note.textContent = text
+    note.classList.add('show')
+    clearTimeout(noteTimer)
+    noteTimer = setTimeout(function () {
+      note.classList.remove('show')
+    }, 3200)
+  }
+
+  // Under the title: "Remixed from Fox Run by @skye" (linked, or plain text once the original is gone),
+  // and "3 remixes" when others shared remixes of it.
+  function remixCredit(info, kind) {
+    var line = document.getElementById('play-remix')
+    if (!line) return
+    line.textContent = ''
+    var link = function (href, text) {
+      var a = document.createElement('a')
+      a.href = href
+      a.textContent = text
+      return a
+    }
+    if (info.is_remix) {
+      var from = SLUG.test(info.from_slug || '') ? info.from_slug : null
+      var title = String(info.from_title || 'another ' + kind).slice(0, 80)
+      line.appendChild(document.createTextNode('Remixed from '))
+      line.appendChild(from ? link('/play?g=' + from, title) : document.createTextNode(title))
+      if (HANDLE.test(info.from_handle || '')) {
+        line.appendChild(document.createTextNode(' by '))
+        line.appendChild(from ? link('/u/' + info.from_handle, '@' + info.from_handle) : document.createTextNode('@' + info.from_handle))
+      }
+    }
+    var count = Math.max(0, Math.floor(Number(info.remixes) || 0))
+    if (count) {
+      if (line.childNodes.length) line.appendChild(document.createTextNode(' · '))
+      line.appendChild(document.createTextNode(count.toLocaleString() + (count === 1 ? ' remix' : ' remixes')))
+    }
+    line.hidden = !line.childNodes.length
+  }
+
+  // The box Remix opens: on the web (the web builder, /create?remix=<name>) or in the desktop app
+  // (mirg://remix/<name>), the last choice first. Phones and tablets can't run the desktop app, so
+  // they only get the web.
+  function remixWhere(t, kind, own) {
+    var dialog = document.getElementById('remix-dialog')
+    var box = document.getElementById('remix-where')
+    var web = document.getElementById('remix-web')
+    var desktop = document.getElementById('remix-desktop')
+    var note = document.getElementById('remix-note')
+    var phone = matchMedia('(pointer: coarse), (max-width: 640px)').matches
+    document.getElementById('remix-title').textContent = (own ? 'Make a copy of ' : 'Remix ') + t
+    note.textContent = (own ? 'You get a copy of your ' + kind + ' to change.' : 'You get your own copy to change, with credit to its maker.') + ' Copying is free. Changes use your Mirg tokens as usual.'
+    web.href = '/create?remix=' + encodeURIComponent(name)
+    desktop.href = 'mirg://remix/' + name
+    desktop.hidden = phone
+    document.getElementById('remix-get').hidden = phone
+    var last = !phone && keep(WHERE_KEY) === 'desktop' ? desktop : web
+    box.insertBefore(last, box.firstChild)
+    web.className = 'btn' + (last === web ? ' primary' : '')
+    desktop.className = 'btn' + (last === desktop ? ' primary' : '')
+    if (!dialog.hasAttribute('data-ready')) {
+      dialog.setAttribute('data-ready', '')
+      web.addEventListener('click', function () {
+        keep(WHERE_KEY, 'web')
+      })
+      // The desktop app opens from the link; the box stays, with the way to get the app if nothing opened.
+      desktop.addEventListener('click', function () {
+        keep(WHERE_KEY, 'desktop')
+        note.textContent = 'Opening the Mirg desktop app…'
+      })
+    }
+    if (dialog.showModal) {
+      if (!dialog.open) dialog.showModal()
+    } else dialog.setAttribute('open', '')
+  }
+
+  function remix(t, kind) {
+    var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
+    var button = null
+    var mode = ''
+    var signedIn = Boolean(remixSession())
+    // mode: 'remix', 'own' (Make a copy), 'ask', 'asked', or '' for no button.
+    function show(next) {
+      mode = next
+      if (!next) {
+        if (button) button.hidden = true
+        return
+      }
+      if (!button) {
+        button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'btn remix-btn'
+        button.id = 'play-remix-btn'
+        button.addEventListener('click', press)
+        var after = document.getElementById('play-fav') || document.getElementById('play-share')
+        after.parentNode.insertBefore(button, after.nextSibling)
+      }
+      button.hidden = false
+      button.disabled = next === 'asked'
+      button.textContent = next === 'own' ? 'Make a copy' : next === 'ask' ? 'Ask the maker' : next === 'asked' ? 'Asked' : 'Remix'
+      button.title =
+        next === 'asked' ? 'You asked its maker. They can say yes or no.' :
+        next === 'ask' ? 'Remixing is off for this ' + kind + '. Ask its maker if you can remix it.' :
+        next === 'own' ? 'Copy your ' + kind + ' into a new project' :
+        'Copy this ' + kind + ' and make your own version'
+    }
+    // Signed out: to the web builder's sign-in, which sends them back here (create.js checks the address).
+    function signIn() {
+      keep(REMIX_PENDING_KEY, JSON.stringify({ slug: name, ask: mode === 'ask', at: Date.now() }))
+      location.href = '/create?return=' + encodeURIComponent('/play?g=' + name)
+    }
+    function press() {
+      if (!signedIn) return signIn()
+      if (mode === 'remix' || mode === 'own') return remixWhere(t, kind, mode === 'own')
+      if (mode === 'ask') ask()
+    }
+    function ask() {
+      button.disabled = true
+      account('/remix/ask', { slug: name })
+        .then(function () {
+          show('asked')
+          say('Asked. Its maker can say yes or no.')
+        })
+        .catch(function (err) {
+          button.disabled = false
+          if (err.status === 401) {
+            signedIn = false
+            return signIn()
+          }
+          // Remixing was turned on meanwhile: the button becomes Remix.
+          if (err.type === 'mirg_remix_open') return state().catch(function () {})
+          say(err.message)
+        })
+    }
+    function state() {
+      return account('/remix/state', { slug: name }).then(function (s) {
+        show(s.can === 'remix' ? (s.own ? 'own' : 'remix') : s.can === 'ask' || s.can === 'asked' ? s.can : '')
+      })
+    }
+    // Back from signing in: carry on with what they pressed (the box, or the request).
+    function carryOn() {
+      var p = null
+      try {
+        p = JSON.parse(keep(REMIX_PENDING_KEY) || 'null')
+      } catch (e) {}
+      if (!p) return
+      keep(REMIX_PENDING_KEY, null)
+      if (p.slug !== name || !(Date.now() - p.at < 30 * 60000)) return
+      if (mode === 'remix' || mode === 'own') remixWhere(t, kind, mode === 'own')
+      else if (mode === 'ask' && p.ask) ask()
+    }
+    fetch(API + '/rest/v1/rpc/game_remix_info', {
+      method: 'POST',
+      headers: { apikey: KEY, authorization: 'Bearer ' + KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ game: name })
+    })
+      .then(function (r) {
+        return r.ok ? r.json() : []
+      })
+      .then(function (rows) {
+        var info = Array.isArray(rows) && rows[0]
+        if (!info) return
+        remixCredit(info, kind)
+        // What anyone may do: the button signed out, or when the account can't answer.
+        var anyone = info.remixable ? 'remix' : info.askable ? 'ask' : ''
+        if (!signedIn) return show(anyone)
+        return state().then(carryOn, function (err) {
+          if (err.status === 401) signedIn = false
+          // Not shared, hidden or held: no button.
+          show(err.status === 404 ? '' : anyone)
+        })
+      })
+      .catch(function () {})
   }
 
   // Invite a friend: once the game opens an online lobby it tells this page its invite link

@@ -2484,3 +2484,99 @@ select:not([multiple]) {
 .plays-modal .actions {
   margin-top: 16px;
 }
+
+/* Remix: the box that copies a shared game into a new project (/create?remix=...), its welcome in
+   the chat with one-tap ideas, the Share window's switch and credit, and the start page's requests. */
+.remix-modal {
+  width: min(460px, calc(100vw - 32px));
+}
+.remix-modal h2 {
+  overflow-wrap: anywhere;
+}
+.remix-modal #remix-text {
+  margin: 10px 0 0;
+}
+.remix-modal .fine,
+.remix-modal .error {
+  margin: 8px 0 0;
+}
+.remix-desktop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.remix-desktop a:not(.btn) {
+  color: var(--muted);
+}
+.msg.notice.remix-welcome {
+  text-align: left;
+  color: var(--text);
+  font-size: 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.remix-welcome p {
+  margin: 0 0 8px;
+}
+.remix-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.remix-ideas button {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.remix-ideas button:hover {
+  color: var(--text);
+  border-color: #444;
+}
+.share-remix {
+  margin: 10px 0;
+}
+.share-remix label.check {
+  margin: 0;
+}
+.share-remix-credit {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.share-remix-credit a {
+  color: var(--text);
+}
+.share-remix-changed {
+  margin: 0 0 8px;
+}
+.share-remix-about,
+.share-remix-blocked {
+  margin: 4px 0 0 26px;
+}
+.share-remix-blocked {
+  color: var(--text);
+}
+.share-remix-blocked.error {
+  color: var(--error);
+}
+.share-secret {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid #5a4a1a;
+  border-radius: 8px;
+  background: #1f1a0e;
+  color: #ffd27a;
+  font-size: 13px;
+}
+.remix-requests {
+  text-decoration: none;
+}

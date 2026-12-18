@@ -3,6 +3,19 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- Safari on an iPhone offers the Mirg iPhone app at the top (Smart App Banner); "Open" opens this
+         game there when it is one of the app's games (the app sends any other back to www.mirg.ai).
+         mirg.ai's worker (site-worker) writes in this game's address; the script does the same when
+         the page is served without it. -->
+    <meta name="apple-itunes-app" content="app-id=6830929948, app-argument=https://mirg.ai/play" />
+    <script>
+      ;(function () {
+        var q = new URLSearchParams(location.search), g = q.get('g') || '', j = q.get('join') || ''
+        if (!/^[a-z0-9-]{3,64}$/.test(g)) return
+        var tag = document.querySelector('meta[name="apple-itunes-app"]')
+        if (tag) tag.setAttribute('content', 'app-id=6830929948, app-argument=https://mirg.ai/play?g=' + g + (/^[A-Za-z0-9_-]{1,64}$/.test(j) ? '&join=' + j : ''))
+      })()
+    </script>
     <title>Play · Made with Mirg</title>
     <meta name="description" content="A game made with Mirg. Play it in your browser, then make your own by describing it." />
     <meta property="og:title" content="Play a game made with Mirg" />
@@ -18,7 +31,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <meta name="robots" content="noindex" />
         <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="styles.css?v=45" />
+    <link rel="stylesheet" href="styles.css?v=46" />
   </head>
   <body>
     <header class="site">
@@ -35,6 +48,7 @@
         <div class="wrap">
           <h1 id="play-title">Loading the game…</h1>
           <p class="lead" id="play-sub">Made with Mirg</p>
+          <p class="play-remix" id="play-remix" hidden></p>
         </div>
       </section>
       <section>
@@ -61,6 +75,20 @@
             <div class="play-tags" id="play-tags" hidden></div>
           </div>
           <p class="play-report-row" hidden><button class="linklike" id="play-report" type="button" data-kind-word="Report this app">Report this game</button></p>
+          <dialog class="report-dialog remix-dialog" id="remix-dialog" aria-labelledby="remix-title">
+            <form method="dialog">
+              <h2 id="remix-title">Remix this game</h2>
+              <p class="report-note" id="remix-note">You get your own copy to change. Copying is free. Changes use your Mirg tokens as usual.</p>
+              <div class="remix-where" id="remix-where">
+                <a class="btn" id="remix-web" href="/create">Remix on the web</a>
+                <a class="btn" id="remix-desktop" href="/download">Remix in the desktop app</a>
+              </div>
+              <div class="report-actions">
+                <a class="remix-get" id="remix-get" href="/download">Don't have it? Get the desktop app</a>
+                <button class="btn" value="cancel">Cancel</button>
+              </div>
+            </form>
+          </dialog>
           <dialog class="report-dialog" id="report-dialog" aria-labelledby="report-title">
             <form method="dialog" id="report-form">
               <h2 id="report-title" data-kind-word="Report this app">Report this game</h2>
@@ -119,7 +147,7 @@
     <script src="favs.js?v=1"></script>
     <script src="words.js?v=1"></script>
     <script src="recs.js?v=6"></script>
-    <script src="apphost.js?v=6"></script>
-    <script src="play.js?v=20"></script>
+    <script src="apphost.js?v=7"></script>
+    <script src="play.js?v=23"></script>
   </body>
 </html>

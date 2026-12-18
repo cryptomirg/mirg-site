@@ -2048,6 +2048,122 @@ html.play-filled body {
   transform: translate(-50%, 0);
 }
 
+/* ---------- remix (play.js, stats.js) ---------- */
+/* Under a game's title: "Remixed from Fox Run by @skye", "3 remixes". */
+.play-remix {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+.play-remix a {
+  color: var(--text);
+}
+/* The box Remix opens: on the web or in the desktop app. */
+.remix-where {
+  display: grid;
+  gap: 10px;
+}
+.remix-dialog .report-actions {
+  justify-content: space-between;
+}
+.remix-get {
+  color: var(--muted);
+  font-size: 14px;
+}
+.remix-get:hover {
+  color: var(--text);
+}
+/* On a stats card: the remix switch, how often it was copied and remixed, and why it can't be. */
+.stats-game-remix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: -4px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.stats-game-remix a {
+  color: inherit;
+}
+.stats-game-remix-why {
+  flex-basis: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+}
+.stats-game-remix-why.bad,
+.stats-idea-from.bad {
+  color: var(--error, #e5484d);
+}
+.stats-idea-from.ok {
+  color: var(--ok, #58d68d);
+}
+.stats-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  cursor: pointer;
+}
+.stats-switch input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.stats-switch input::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+.stats-switch input:checked {
+  background: var(--ok);
+}
+.stats-switch input:checked::before {
+  transform: translateX(14px);
+}
+.stats-switch input:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.stats-switch input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.stats-switch:has(input:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+/* Remix requests on the stats page (stats.html #remix). */
+.stats-remix h3 {
+  margin: 16px 0 4px;
+  font-size: 15px;
+}
+.stats-remix-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.stats-remix .stats-idea-body a {
+  color: var(--text);
+}
+
 /* ---------- reporting a game ---------- */
 .play-report-row {
   margin: -50px 0 40px;

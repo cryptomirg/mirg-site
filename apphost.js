@@ -800,18 +800,22 @@
 
   // ---------- devices an app asks for ----------
 
-  var PERMISSION_NAMES = { microphone: 'your microphone', camera: 'your camera', geolocation: 'your location' }
+  var PERMISSION_NAMES = { microphone: 'your microphone', camera: 'your camera', geolocation: 'your location', screen: 'your screen' }
+  // The frame's word for each: screen capture (getDisplayMedia) is display-capture.
+  var PERMISSION_ALLOW = { microphone: 'microphone', camera: 'camera', geolocation: 'geolocation', screen: 'display-capture' }
   /** The frame's allow list for an app given these permissions. */
   function allowFor(permissions) {
     var list = ['fullscreen', 'autoplay', 'clipboard-write']
     ;(permissions || []).forEach(function (p) {
-      if (PERMISSION_NAMES[p]) list.push(p)
+      if (PERMISSION_ALLOW[p]) list.push(PERMISSION_ALLOW[p])
     })
     return list.join('; ')
   }
   /** Ask the visitor before an app may ask the browser for its devices. Resolves with what they allowed. */
   function askPermissions(slug, title, permissions) {
     var wanted = (permissions || []).filter(function (p) {
+      // Phones' browsers cannot share the screen at all: nothing to ask for there.
+      if (p === 'screen') return !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)
       return PERMISSION_NAMES[p]
     })
     if (!wanted.length) return Promise.resolve([])
@@ -823,7 +827,10 @@
     var list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]
     return ask(
       title + ' wants to use ' + list,
-      'This app was made by someone on Mirg. If you allow it, your browser will ask you too. Only allow apps you trust.',
+      'This app was made by someone on Mirg. If you allow it, your browser will ask you too' +
+        // What screen capture means: it sees what the visitor picks to share, not just this page.
+        (wanted.indexOf('screen') >= 0 ? ', and you pick the screen, window or tab it can see. It sees everything there until you stop sharing' : '') +
+        '. Only allow apps you trust.',
       [
         { label: 'Not now', value: false },
         { label: 'Allow', value: true, primary: true }

@@ -8,6 +8,8 @@
 //   - a card per game or app, with its numbers and plays over the last 30 days
 //   - play tokens, while they are on: what other people's plays earn, what this creator has earned,
 //     and on each card how far its game is from the next tokens
+//   - remix: requests to remix this maker's games (Yes / No) and their own requests (#remix), and on
+//     each card the "Let others remix this" switch and how often it was copied and remixed
 ;(function () {
   var SUPABASE = 'https://dlnmbeqdtpyjkprkxfvt.supabase.co'
   var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
@@ -50,7 +52,7 @@
         return null
       })
   }
-  function api(t, method, path, body) {
+  function api(t, method, path, body, fallback) {
     return fetch(SUPABASE + '/functions/v1/api' + path, {
       method: method,
       headers: Object.assign({ authorization: 'Bearer ' + t }, body ? { 'content-type': 'application/json' } : {}),
@@ -58,7 +60,7 @@
     }).then(function (r) {
       return r.json().then(function (out) {
         if (!r.ok) {
-          var e = new Error((out.error && out.error.message) || 'The stats could not load.')
+          var e = new Error((out.error && out.error.message) || fallback || 'The stats could not load.')
           e.status = r.status
           throw e
         }
@@ -480,6 +482,8 @@
     card.appendChild(head)
     var phone = phoneLine(g)
     if (phone) card.appendChild(phone)
+    var remix = remixLine(g)
+    if (remix) card.appendChild(remix)
 
     var nums = el('dl', 'stats-game-nums')
     function add(label, value, hint) {
@@ -513,6 +517,215 @@
       )
     }
     return card
+  }
+
+  // ---------- remix ----------
+  // Remix (docs/remix-phase1-api.md): anyone on Mirg can copy a shared game and make their own
+  // version, with credit to its maker, unless the maker turned that off. Here a maker answers requests
+  // to remix the games they turned it off for (POST /remix/requests, /remix/answer), sees their own
+  // requests, and on each card turns remixing on or off (POST /share/remix) and sees how often it was
+  // copied and remixed. The web builder and the desktop app link here (/stats#remix).
+
+  /** A sign-in that still works, then the account API; for buttons pressed long after the page loaded. */
+  function act(path, body, fallback) {
+    return token().then(function (t) {
+      if (!t) {
+        var e = new Error('Sign in again to change this.')
+        e.status = 401
+        throw e
+      }
+      return api(t, 'POST', path, body, fallback)
+    })
+  }
+  /** "Dec 30", from a time the server sent; '' if there is none. */
+  function when(text) {
+    var d = text ? new Date(text) : null
+    return d && !isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''
+  }
+  function handleLink(handle) {
+    if (!/^[a-z0-9_]{2,20}$/.test(handle || '')) return document.createTextNode('Someone')
+    var a = el('a', '', '@' + handle)
+    a.href = '/u/' + handle
+    return a
+  }
+  function gameLink(slug, title) {
+    var a = el('a', '', title || slug)
+    a.href = '/play?g=' + encodeURIComponent(slug)
+    return a
+  }
+
+  // Someone wants to remix one of this maker's games: Yes (for 30 days) or No.
+  function incomingItem(r) {
+    var li = el('li', 'stats-idea')
+    var text = el('div', 'stats-idea-text')
+    var line = el('span', 'stats-idea-body')
+    line.appendChild(handleLink(r.asker))
+    line.appendChild(document.createTextNode(' wants to remix '))
+    line.appendChild(gameLink(r.slug, r.title))
+    text.appendChild(line)
+    var ends = when(r.expiresAt)
+    var sub = el('span', 'stats-idea-from', ends ? 'Expires ' + ends : 'Waiting for your answer')
+    text.appendChild(sub)
+    li.appendChild(text)
+    var who = /^[a-z0-9_]{2,20}$/.test(r.asker || '') ? '@' + r.asker : 'them'
+    var no = el('button', 'btn small', 'No')
+    no.type = 'button'
+    no.setAttribute('aria-label', 'No, ' + who + " can't remix " + (r.title || r.slug))
+    var yes = el('button', 'btn small primary', 'Yes')
+    yes.type = 'button'
+    yes.setAttribute('aria-label', 'Yes, ' + who + ' can remix ' + (r.title || r.slug))
+    var answer = function (ok) {
+      no.disabled = yes.disabled = true
+      sub.className = 'stats-idea-from'
+      act('/remix/answer', { id: r.id, yes: ok }, 'That did not save. Try again.')
+        .then(function () {
+          no.remove()
+          yes.remove()
+          sub.textContent = ok ? 'You said yes. They can remix it for the next 30 days.' : 'You said no.'
+        })
+        .catch(function (e) {
+          no.disabled = yes.disabled = false
+          sub.className = 'stats-idea-from bad'
+          sub.textContent = e.message
+        })
+    }
+    no.onclick = function () {
+      answer(false)
+    }
+    yes.onclick = function () {
+      answer(true)
+    }
+    li.appendChild(no)
+    li.appendChild(yes)
+    return li
+  }
+  // One of this person's own requests to remix someone's game, and where it stands.
+  function outgoingItem(r) {
+    var li = el('li', 'stats-idea')
+    var text = el('div', 'stats-idea-text')
+    var line = el('span', 'stats-idea-body')
+    line.appendChild(gameLink(r.slug, r.title))
+    if (/^[a-z0-9_]{2,20}$/.test(r.maker || '')) {
+      line.appendChild(document.createTextNode(' by '))
+      line.appendChild(handleLink(r.maker))
+    }
+    text.appendChild(line)
+    var open = r.status === 'yes' && (!r.approvedUntil || new Date(r.approvedUntil).getTime() > Date.now())
+    var status =
+      r.status === 'waiting' ? 'Waiting for an answer' :
+      open ? 'Yes' + (when(r.approvedUntil) ? ' until ' + when(r.approvedUntil) : '') :
+      r.status === 'no' ? 'No' :
+      r.status === 'closed' ? 'Closed' :
+      'Expired'
+    text.appendChild(el('span', 'stats-idea-from' + (open ? ' ok' : ''), status))
+    li.appendChild(text)
+    if (open) {
+      var go = el('a', 'btn small primary', 'Remix')
+      go.href = '/create?remix=' + encodeURIComponent(r.slug)
+      go.setAttribute('aria-label', 'Remix ' + (r.title || r.slug))
+      li.appendChild(go)
+    }
+    return li
+  }
+  function remixRequests(out) {
+    var box = $('remix')
+    box.textContent = ''
+    var incoming = (out.incoming || []).filter(function (r) {
+      return !r.status || r.status === 'waiting'
+    })
+    var outgoing = out.outgoing || []
+    var head = el('div', 'stats-ideas-head')
+    head.appendChild(el('h2', '', 'Remix requests'))
+    if (incoming.length) head.appendChild(el('span', 'fine', 'For games and apps you turned remixing off for. A yes lets them remix it for 30 days.'))
+    box.appendChild(head)
+    if (!incoming.length && !outgoing.length) box.appendChild(el('p', 'stats-remix-empty', 'No remix requests right now.'))
+    if (incoming.length) {
+      var list = el('ul', 'stats-ideas-list')
+      incoming.forEach(function (r) {
+        list.appendChild(incomingItem(r))
+      })
+      box.appendChild(list)
+    }
+    if (outgoing.length) {
+      box.appendChild(el('h3', '', 'Your requests'))
+      var mine = el('ul', 'stats-ideas-list')
+      outgoing.forEach(function (r) {
+        mine.appendChild(outgoingItem(r))
+      })
+      box.appendChild(mine)
+    }
+    box.hidden = false
+  }
+
+  /** Why a game can't be remixed even with the switch on (blocked, from the server), in the maker's words. */
+  function remixBlocked(blocked, keyFiles, app) {
+    var thing = app ? 'app' : 'game'
+    if (blocked === 'built') return "This was shared from a build, so its code can't be remixed yet."
+    if (blocked === 'locked') return "This remix was made with its maker's yes, so it can't be remixed again."
+    if (blocked === 'chain') return 'The ' + thing + " this remixes doesn't allow remixing right now, so this one can't be remixed either."
+    if (blocked === 'key') {
+      var files = (Array.isArray(keyFiles) ? keyFiles : []).filter(function (f) {
+        return typeof f === 'string' && f
+      })
+      var where = !files.length ? 'its files' : files.length > 3 ? files.slice(0, 3).join(', ') + ' and ' + (files.length - 3) + ' more' : joinClauses(files)
+      return 'Mirg found what looks like a secret key in ' + where + '. Remove it and share again before others can remix this.'
+    }
+    return ''
+  }
+  // On a card: "Let others remix this", how often it was copied and remixed, and requests waiting.
+  function remixLine(g) {
+    var r = g.remix
+    if (!r || typeof r !== 'object') return null
+    var app = g.kind === 'app'
+    var box = el('div', 'stats-game-remix')
+    var label = el('label', 'stats-switch')
+    label.title = 'Anyone on Mirg can copy this ' + (app ? 'app' : 'game') + ' and make their own version, with credit to you. You can turn this off any time; remixes already made stay up.'
+    var input = document.createElement('input')
+    input.type = 'checkbox'
+    input.setAttribute('role', 'switch')
+    input.checked = Boolean(r.on)
+    label.appendChild(input)
+    label.appendChild(el('span', '', 'Let others remix this'))
+    box.appendChild(label)
+    var copies = Number(r.copies) || 0
+    var remixes = Number(r.remixes) || 0
+    var waiting = Number(r.waiting) || 0
+    var counts = []
+    if (copies) counts.push(copies === 1 ? 'Copied once' : 'Copied ' + n(copies) + ' times')
+    if (remixes) counts.push(n(remixes) + (remixes === 1 ? ' remix shared' : ' remixes shared'))
+    if (counts.length) box.appendChild(el('span', 'stats-game-remix-counts', counts.join(' · ')))
+    if (waiting) {
+      var asks = el('a', 'stats-game-remix-asks', n(waiting) + (waiting === 1 ? ' request' : ' requests') + ' waiting')
+      asks.href = '#remix'
+      box.appendChild(asks)
+    }
+    var why = el('div', 'stats-game-remix-why')
+    box.appendChild(why)
+    var blocked = function (b, files) {
+      why.className = 'stats-game-remix-why'
+      why.textContent = remixBlocked(b, files, app)
+      why.hidden = !why.textContent
+      // Built games can't be remixed, nor remixes made with a yes: nothing to switch.
+      input.disabled = b === 'built' || b === 'locked'
+    }
+    blocked(r.blocked, r.keyFiles)
+    input.addEventListener('change', function () {
+      var want = input.checked
+      input.disabled = true
+      act('/share/remix', { slug: g.slug, remix: want }, 'That did not save. Try again.')
+        .then(function (out) {
+          input.checked = Boolean(out.remix)
+          blocked(out.blocked, out.keyFiles)
+        })
+        .catch(function (e) {
+          input.checked = !want
+          input.disabled = false
+          why.className = 'stats-game-remix-why bad'
+          why.textContent = e.message
+          why.hidden = false
+        })
+    })
+    return box
   }
 
   function show(data) {
@@ -554,12 +767,17 @@
       $('stats-signin').hidden = false
       return
     }
+    // Remix requests are asked for with the numbers, and drawn once the boxes above them are, so
+    // /stats#remix lands on them. The page works without them.
+    var requests = api(t, 'POST', '/remix/requests', {}).catch(function () {
+      return null
+    })
     return api(t, 'GET', '/stats')
       .then(function (body) {
         show(body)
         // Ideas from players come after the numbers; the page works without them.
         if ((body.games || []).length) {
-          api(t, 'POST', '/suggestions', {})
+          return api(t, 'POST', '/suggestions', {})
             .then(function (out) {
               ideas(t, out.suggestions || [])
             })
@@ -573,6 +791,14 @@
         }
         $('stats-error').textContent = (e && e.message) || 'The stats could not load. Refresh the page to try again.'
         $('stats-error').hidden = false
+      })
+      .then(function () {
+        return requests
+      })
+      .then(function (out) {
+        if (!out || !$('stats-signin').hidden) return
+        remixRequests(out)
+        if (location.hash === '#remix') $('remix').scrollIntoView()
       })
   })
 })()

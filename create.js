@@ -308,7 +308,13 @@ async function call(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body)
   })
   const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error((data.error && data.error.message) || 'Mirg server error ' + response.status + '.')
+  if (!response.ok) {
+    const err = new Error((data.error && data.error.message) || 'Mirg server error ' + response.status + '.')
+    // The server's kind of error and what came with it (remix: ask, reason), for callers that tell them apart.
+    err.status = response.status
+    err.info = data.error && typeof data.error === 'object' ? data.error : {}
+    throw err
+  }
   return data
 }
 
@@ -1413,7 +1419,7 @@ function runGame() {
   const hosted = appsOn() || project.kind === 'app'
   if (hosted) {
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-pointer-lock allow-modals allow-forms allow-downloads allow-popups')
-    frame.setAttribute('allow', 'fullscreen; autoplay; gamepad; clipboard-write; microphone; camera; geolocation')
+    frame.setAttribute('allow', 'fullscreen; autoplay; gamepad; clipboard-write; microphone; camera; geolocation; display-capture')
     frame.title = 'Preview'
     // An app's saved data and AI, answered by this page (apphost.js), kept apart for each project.
     if (window.MirgAppHost) appHost = window.MirgAppHost.attach({ frame, preview: true, key: project.id, title: project.name, origin: PREVIEW_ORIGIN })
@@ -1709,17 +1715,20 @@ async function gameShot() {
 // asked to fix them, once for each different error, and at most 3 times a visit, so a stubborn error
 // never keeps spending the plan. Pressing the "N errors · Fix" label asks straight away, every time.
 // Not while there is a message being typed: that would send ahead of it; the label still works.
+// Not in a fresh remix nobody has asked for anything in yet: its errors came with the copy, and
+// nothing is spent until the maker sends a message.
 const autoFixed = new Set()
 let autoFixes = 0
 let autoFixTimer = null
 function errorKey(text) {
   return String(text).replace(/\d+/g, '#').slice(0, 200)
 }
+const freshRemix = (p) => Boolean(p.remix) && !p.chats.some((c) => c.items.some((i) => i.kind === 'user'))
 function autoFixSoon() {
   clearTimeout(autoFixTimer)
   // A moment for errors that come together to be sent together.
   autoFixTimer = setTimeout(() => {
-    if (running || !project || autoFixes >= 3 || $('input').value.trim()) return
+    if (running || !project || autoFixes >= 3 || $('input').value.trim() || freshRemix(project)) return
     const fresh = logs.filter((l) => l.level === 'error' && !autoFixed.has(errorKey(l.text)))
     if (!fresh.length) return
     autoFixes++
@@ -3111,7 +3120,7 @@ The loop is: build, run, look, use, fix.
   - Any call can fail: catch it, show a short friendly message, and never lose what the person typed. error.code is 'sign_in' when they chose not to sign in.
   - Mirg.download(blobOrText, 'name.ext') saves a file to their device (a recording as .webm, a list as .csv).
   - Links to other sites (ordinary <a href> links, or Mirg.open(url)) open in a new tab after Mirg shows the person where they go. Never send people to a page to sign in, pay or type personal details.
-- The microphone, camera and location work through the browser as usual (navigator.mediaDevices.getUserMedia, MediaRecorder, navigator.geolocation): ask only when the person presses a button, say why, and handle a refusal kindly. Mirg asks the person first when the app opens.
+- The microphone, camera, location and screen capture work through the browser as usual (navigator.mediaDevices.getUserMedia, MediaRecorder, navigator.geolocation, and navigator.mediaDevices.getDisplayMedia to record or share the screen, on computers only: phones cannot): ask only when the person presses a button, say why, and handle a refusal kindly. Mirg asks the person first when the app opens.
 - Never ask for passwords, payment card details, bank details or ID numbers, and never send what people type anywhere: once shared, an app cannot reach other websites at all, so fetch only files in the project. Mirg holds apps that ask for these. Links to other sites are fine and open in a new tab (target="_blank"). A shared app loads pictures, sounds and fonts only from its own files (plus Google Fonts), and code libraries only from cdn.jsdelivr.net, esm.sh, unpkg.com or cdnjs.cloudflare.com.
 - Give index.html a <title> with the app's name.
 - No crypto: do not build anything with cryptocurrency, crypto wallets, web3, blockchains or NFTs. If the user asks, say Mirg does not make crypto apps for now.
@@ -3159,8 +3168,8 @@ If the user asks for Godot, Unity, Unreal, Roblox, Minecraft mods or pygame, say
 The Share button at the top gives the user a link anyone can open on a computer or a phone, with nothing to install, and can list it on mirg.ai. Suggest it when it works.`
 ].join('\n\n')
 
-/** What the agent is told: anything (with apps on), a game, or an app for an older app project. */
-const systemFor = (p) => (appsOn() ? ANY_SYSTEM : p && p.kind === 'app' ? APP_SYSTEM : SYSTEM)
+/** What the agent is told: anything (with apps on), a game, or an app for an older app project; for a remix, what it came from. */
+const systemFor = (p) => (appsOn() ? ANY_SYSTEM : p && p.kind === 'app' ? APP_SYSTEM : SYSTEM) + remixPrompt(p)
 /** A game or an app, as it will be shared: the maker's pick (or Mirg's guess), else an app when it uses the Mirg app toolkit. */
 function kindOf(p) {
   if (!p) return 'game'
@@ -4470,6 +4479,8 @@ function draw(item) {
       a.textContent = ' Upgrade'
       el.appendChild(a)
     }
+  } else if (item.kind === 'remix') {
+    el = remixWelcome(item)
   } else {
     el = document.createElement('div')
     el.className = 'msg notice'
@@ -5823,6 +5834,7 @@ async function showStart() {
     $('cards').appendChild(card)
   }
   showPlayerIdeas(all)
+  showRemixRequests()
 }
 
 // Ideas from players on everything this account shared, on the start page: the same suggestions as
@@ -6890,6 +6902,11 @@ $('share').onclick = async () => {
   $('share-progress').textContent = ''
   const shared = project.share
   $('share-link').hidden = !shared
+  // Remixing: on for a first share; once shared, as last shared until Mirg's server says (below).
+  shareRemix = null
+  remixKnown = !shared
+  $('share-remix').checked = shared ? shared.remix === true : true
+  showShareSecrets()
   renderShareMore()
   if (shared) {
     $('share-url').value = shared.url
@@ -7074,6 +7091,16 @@ function refreshShareDetails(p, fillDescription) {
         $('share-description').value = d.description.trim().slice(0, 300)
       }
       showPhoneStatus(d)
+      if (d.remix && typeof d.remix === 'object') {
+        shareRemix = d.remix
+        remixKnown = true
+        $('share-remix').checked = Boolean(d.remix.on)
+        if (p.share) {
+          p.share.remix = Boolean(d.remix.on)
+          save()
+        }
+        showShareRemix()
+      }
     })
     .catch(() => undefined)
 }
@@ -7088,6 +7115,7 @@ function showShareKind() {
   $('share-description').placeholder = isApp ? 'What does the app do, and who is it for?' : 'What do you do in the game, and what makes it fun?'
   $('share-description-hint').textContent = isApp ? 'shown under the app; if empty, Mirg writes one' : 'shown under the game; if empty, Mirg writes one'
   $('share-go').textContent = shared ? (isApp ? 'Update shared app' : 'Update shared game') : 'Share'
+  showShareRemix()
 }
 $('share-kind').onchange = () => {
   if (!project) return
@@ -7098,6 +7126,91 @@ $('share-kind').onchange = () => {
   renderShareMore()
 }
 $('share-close').onclick = () => $('sharebox').close()
+
+/** What Mirg's server said about remixing the shared project (/share/details/get or /share/remix), once it has. */
+let shareRemix = null
+/** Whether the remix switch shows what the server has (or what the maker just picked): only then does an update send it. */
+let remixKnown = false
+/** Why a share can't be remixed although the switch may be on (the server's `blocked`), in the maker's words. */
+function remixBlockedWords(blocked, keyFiles) {
+  const what = kindOf(project) === 'app' ? 'app' : 'game'
+  if (blocked === 'built') return "This was shared from a build, so its code can't be remixed yet."
+  if (blocked === 'key') return 'Mirg found what looks like a secret key in ' + (joinClauses((keyFiles || []).slice(0, 5)) || 'its code') + '. Remove it and share again before others can remix this.'
+  if (blocked === 'locked') return "This remix was made with its maker's yes, so it can't be remixed again."
+  if (blocked === 'chain') return 'The ' + what + " this remixes doesn't allow remixing right now, so this one can't be remixed either."
+  return ''
+}
+/**
+ * The Share window's remix part: "Let others remix this" and what it means, why remixing is blocked,
+ * and for a remix the credit to the original maker (which can't be removed) and, until Mirg sees
+ * enough changes, that it stays off the games page and the iPhone app.
+ */
+function showShareRemix() {
+  const p = project
+  if (!p) return
+  const r = shareRemix
+  const what = kindOf(p) === 'app' ? 'app' : 'game'
+  $('share-remix-about').textContent = 'Anyone on Mirg can copy this ' + what + ' and make their own version, with credit to you. You can turn this off any time; remixes already made stay up.'
+  // The credit: as Mirg's server has it once shared, before that from the copy's note.
+  const from = r ? r.from : p.remix && !p.remix.own ? { slug: p.remix.slug, title: p.remix.title, handle: p.remix.handle } : null
+  const credit = $('share-remix-credit')
+  credit.replaceChildren()
+  if (from && from.title) {
+    const em = document.createElement('em')
+    if (from.slug) {
+      const a = document.createElement('a')
+      a.href = '/play?g=' + encodeURIComponent(from.slug)
+      a.target = '_blank'
+      a.rel = 'noopener'
+      a.textContent = from.title
+      em.appendChild(a)
+    } else em.textContent = from.title
+    credit.append('Remix of ', em, (from.handle ? ' by @' + from.handle : '') + '. The credit shows on your play page.')
+  }
+  credit.hidden = !credit.childNodes.length
+  $('share-remix-changed').hidden = !(r && r.from && r.changed !== true)
+  const blocked = (r && r.blocked) || null
+  $('share-remix').disabled = blocked === 'built'
+  $('share-remix-blocked').textContent = remixBlockedWords(blocked, r && r.keyFiles)
+  $('share-remix-blocked').classList.remove('error')
+  $('share-remix-blocked').hidden = !blocked
+}
+/** Files that look like they have a secret key in them: a warning, never a stop (Mirg's server keeps it from being remixed). */
+function showShareSecrets() {
+  const keys = secretFiles(project)
+  const what = kindOf(project) === 'app' ? 'app' : 'game'
+  const names = keys.length > 3 ? keys.slice(0, 3).join(', ') + ' and ' + (keys.length - 3) + ' more' : joinClauses(keys)
+  $('share-secret').textContent = keys.length ? names + (keys.length === 1 ? ' has' : ' have') + ' what looks like a secret key. Anyone can read a shared ' + what + "'s code: remove the key before sharing, or others can't remix it." : ''
+  $('share-secret').hidden = !keys.length
+}
+// Switched on something shared already, it changes at once (POST /share/remix); before the first
+// share, it is sent with it.
+$('share-remix').onchange = async () => {
+  const p = project
+  const box = $('share-remix')
+  remixKnown = true
+  if (!p || !p.share) return
+  const on = box.checked
+  box.disabled = true
+  try {
+    const out = await call('POST', '/share/remix', { slug: p.share.slug, remix: on })
+    p.share.remix = Boolean(out.remix)
+    save()
+    shareRemix = Object.assign({ from: null, changed: null }, shareRemix, { on: Boolean(out.remix), blocked: out.blocked || null, keyFiles: out.keyFiles || [] })
+    if (project === p) {
+      box.checked = Boolean(out.remix)
+      showShareRemix()
+    }
+  } catch (e) {
+    if (project === p) {
+      box.checked = !on
+      box.disabled = Boolean(shareRemix && shareRemix.blocked === 'built')
+      $('share-remix-blocked').textContent = e.message
+      $('share-remix-blocked').classList.add('error')
+      $('share-remix-blocked').hidden = false
+    }
+  }
+}
 
 /** What the "Make it work on phones" button asks the agent to do (as in the app). */
 const PHONE_REQUEST =
@@ -7179,17 +7292,22 @@ $('share-copy').onclick = () => {
   $('share-copy').textContent = 'Copied'
   setTimeout(() => ($('share-copy').textContent = 'Copy'), 1500)
 }
-/** What an app's code uses that Mirg must ask visitors about first: the microphone, camera or location. */
+/** What an app's code uses that Mirg must ask visitors about first: the microphone, camera, location or screen. Kept in step with appPermissions in src/main/appPermissions.ts. */
 function appPermissions(files) {
   const code = Object.keys(files)
     .filter((f) => /\.(html?|m?js)$/i.test(f))
     .map((f) => files[f])
     .join('\n')
   const out = []
-  const media = /getUserMedia|MediaRecorder|webkitSpeechRecognition|SpeechRecognition/.test(code)
+  const screen = /getDisplayMedia/.test(code)
+  // Recording the screen (and its sound) needs no microphone; only getUserMedia or speech reaches it.
+  const media = screen ? /getUserMedia|webkitSpeechRecognition|SpeechRecognition/.test(code) : /getUserMedia|MediaRecorder|webkitSpeechRecognition|SpeechRecognition/.test(code)
   if (media && /audio\s*:|MediaRecorder|SpeechRecognition/.test(code)) out.push('microphone')
-  if (/getUserMedia/.test(code) && /video\s*:/.test(code)) out.push('camera')
+  // The screen's own { video: true } is not the camera: only video asked of getUserMedia is.
+  const userMedia = screen ? code.replace(/getDisplayMedia\s*\(\s*\{[^)]*\}\s*\)/g, '') : code
+  if (/getUserMedia/.test(code) && /video\s*:/.test(userMedia)) out.push('camera')
   if (/navigator\.geolocation/.test(code)) out.push('geolocation')
+  if (screen) out.push('screen')
   return out
 }
 $('share-form').onsubmit = async (e) => {
@@ -7232,8 +7350,15 @@ $('share-form').onsubmit = async (e) => {
     const phoneGame = kind === 'game' && !toolkit
     const opts = { listed: $('share-listed').checked, phone: phoneGame && $('share-phone').checked, tags: shareTags.slice(), description: $('share-description').value.trim(), kind, permissions, toolkit }
     if (phoneGame) opts.phoneOptOut = !$('share-phone').checked
+    // Remixing: the switch, sent on a first share and, on an update, once Mirg's server has said what
+    // it is (left out, the server keeps it). The web shares code, never a build. A copy says which
+    // remix it came from, every time, so the credit to the original maker stays.
+    const remixOpts = { source: 'code' }
+    if (!p.share || remixKnown) remixOpts.remix = $('share-remix').checked
+    if (p.remix && p.remix.copy) remixOpts.remixCopy = p.remix.copy
+    const remixWas = p.share ? p.share.remix : undefined
     $('share-progress').textContent = 'Uploading ' + files.length + ' files…'
-    const start = await call('POST', '/share/start', Object.assign({ slug: p.share ? p.share.slug : undefined, title, files }, opts))
+    const start = await call('POST', '/share/start', Object.assign({ slug: p.share ? p.share.slug : undefined, title, files }, opts, remixOpts))
     let done = 0
     const queue = start.uploads.slice()
     const worker = async () => {
@@ -7257,7 +7382,12 @@ $('share-form').onsubmit = async (e) => {
     // the server's next round. The answer does not matter.
     fetch(SUPABASE + '/functions/v1/share-review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug: start.slug }) }).catch(() => {})
     p.share = Object.assign({ slug: start.slug, url: start.url }, opts)
-    if (project === p) checkComments()
+    if ('remix' in remixOpts) p.share.remix = remixOpts.remix
+    else if (remixWas !== undefined) p.share.remix = remixWas
+    if (project === p) {
+      remixKnown = remixKnown || 'remix' in remixOpts
+      checkComments()
+    }
     save()
     renderShareMore()
     $('share-progress').textContent = kind === 'app' ? 'Shared. Anyone with this link can use it:' : 'Shared. Anyone with this link can play it:'
@@ -7277,6 +7407,334 @@ $('share-form').onsubmit = async (e) => {
     $('share-go').disabled = false
   }
 }
+// ---------------------------------------------------------------------------------------------
+// Remix (docs/remix-phase1-api.md): copy someone's shared game or app into a project of your own,
+// with credit to its maker. The Remix button on mirg.ai/play opens /create?remix=<link name>.
+// Copying is free: the files come straight from storage, and nothing here calls the AI.
+
+/**
+ * Text that looks like a secret key, as regex sources. Kept in step with
+ * supabase/functions/_shared/remix.ts (SECRET_PATTERNS): the Share window warns about these, and
+ * Mirg's server keeps a share that has one from being remixed.
+ */
+const SECRET_PATTERNS = [
+  { name: 'Anthropic', source: 'sk-ant-[A-Za-z0-9_-]{20,}' },
+  { name: 'OpenAI', source: 'sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}' },
+  { name: 'Google', source: 'AIza[0-9A-Za-z_-]{35}' },
+  { name: 'Google OAuth', source: 'GOCSPX-[A-Za-z0-9_-]{20,}' },
+  { name: 'Stripe', source: '(?:sk|rk)_live_[0-9A-Za-z]{20,}' },
+  { name: 'AWS', source: '(?:AKIA|ASIA)[0-9A-Z]{16}' },
+  { name: 'GitHub', source: '(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})' },
+  { name: 'Slack', source: 'xox[abprs]-[A-Za-z0-9-]{10,}' },
+  { name: 'Hugging Face', source: 'hf_[A-Za-z0-9]{30,}' },
+  { name: 'Replicate', source: 'r8_[A-Za-z0-9]{30,}' },
+  { name: 'Groq', source: 'gsk_[A-Za-z0-9]{40,}' },
+  { name: 'SendGrid', source: 'SG\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{30,}' },
+  { name: 'Discord webhook', source: 'discord(?:app)?\\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]{20,}' },
+  { name: 'Private key', source: '-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY' }
+]
+const SECRETS = new RegExp(SECRET_PATTERNS.map((p) => '(?:' + p.source + ')').join('|'))
+/** The project's code files with something that looks like a secret key, as the server reads them (Mirg Library files under lib/ are Mirg's own). */
+function secretFiles(p) {
+  return Object.keys(p.files)
+    .filter((f) => /\.(html?|m?js|css|json|txt|svg)$/i.test(f) && !/^lib\//.test(f) && typeof p.files[f] === 'string' && SECRETS.test(p.files[f]))
+    .sort()
+}
+
+/** Files a copy keeps as text, to read and change like any code here; everything else is kept like a picture or a sound. */
+const REMIX_TEXT = /\.(html?|m?js|css|json|txt|csv|svg|glsl|frag|vert|md)$/i
+const REMIX_TYPES = Object.assign(
+  { gif: 'image/gif', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', flac: 'audio/flac', aac: 'audio/aac', mp4: 'video/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', wasm: 'application/wasm', xml: 'application/xml' },
+  LIB_TYPES
+)
+const REMIX_GAME_IDEAS = ['Give it a new look', 'Add a new level', 'Make it two players', 'Give it a new name']
+const REMIX_APP_IDEAS = ['Change the colors', 'Add a feature', 'Give it a new name']
+
+/**
+ * The remix note in the agent's instructions while the project is a copy: what it came from, that it
+ * is the user's own to change, that it need not read every file first (which saves their tokens),
+ * a new name, and the original maker's credit. The same every turn, so the instructions stay cached.
+ */
+function remixPrompt(p) {
+  const r = p && p.remix
+  if (!r || !r.title) return ''
+  const what = r.kind === 'app' ? 'app' : 'game'
+  const aWhat = r.kind === 'app' ? 'an app' : 'a game'
+  const title = String(r.title).slice(0, 80)
+  const lines = [
+    '# A remix',
+    r.own
+      ? `This project is a copy of "${title}", ${aWhat} the user made and shared on Mirg: a new project of theirs to change as they like.`
+      : `This project is the user's own copy of "${title}", ${aWhat} by @${r.handle} shared on Mirg. It is theirs to change: help them make it their own.`
+  ]
+  if (r.description) lines.push('The original\'s description: ' + String(r.description).replace(/\s+/g, ' ').slice(0, 300))
+  if (Array.isArray(r.files) && r.files.length) lines.push('The original\'s files' + (r.files.length >= 60 ? ' (the first 60)' : '') + ': ' + r.files.slice(0, 60).join(', ') + '.')
+  lines.push(
+    "- You don't need to read every file before the first change: read only the files the change needs.",
+    `- If they haven't given it a new name yet, suggest one that fits what they are making (the <title> and any name shown in the ${what}).`
+  )
+  if (!r.own) lines.push(`- Never remove the credit to the original maker, @${r.handle}: Mirg shows "Remixed from ${title} by @${r.handle}" on its play page, and any credit in the ${what} itself stays too.`)
+  return '\n\n' + lines.join('\n')
+}
+
+/** The welcome in the chat of a new copy: plain words and one-tap ideas that fill the message box (sending is up to the maker). No AI, no tokens. */
+function remixWelcome(item) {
+  const el = document.createElement('div')
+  el.className = 'msg notice remix-welcome'
+  const words = document.createElement('p')
+  const em = document.createElement('em')
+  em.textContent = item.title
+  words.append('This is your copy of ', em, item.own || !item.handle ? '' : ' by @' + item.handle, '. What do you want to change?')
+  const ideas = document.createElement('div')
+  ideas.className = 'remix-ideas'
+  for (const idea of item.app ? REMIX_APP_IDEAS : REMIX_GAME_IDEAS) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = idea
+    b.onclick = () => {
+      $('input').value = idea
+      $('input').focus()
+    }
+    ideas.appendChild(b)
+  }
+  el.append(words, ideas)
+  return el
+}
+
+/** Why something can't be remixed (POST /remix/state's reason), in one plain line. */
+function remixReason(s) {
+  const by = s.handle ? '@' + s.handle : 'its maker'
+  const what = s.kind === 'app' ? 'app' : 'game'
+  if (s.reason === 'built') return "This was shared from a build, so its code can't be remixed."
+  if (s.reason === 'key') return "This can't be remixed until " + by + ' removes a secret key from its code.'
+  if (s.reason === 'locked') return "This remix was made with its maker's yes, so it can't be remixed again."
+  if (s.reason === 'chain') return 'The ' + what + " this remixes doesn't allow remixing right now, so this one can't be remixed either."
+  if (s.reason === 'denied') return by + ' said no to remixing this.' + (s.askAgainAt ? ' You can ask again after ' + new Date(s.askAgainAt).toLocaleDateString() + '.' : '')
+  if (s.reason === 'missing') return "This isn't shared any more."
+  return "This can't be remixed."
+}
+
+/** The remix box: a heading with the title in italics, a line, and which buttons show. */
+function remixShow(o) {
+  const head = $('remix-title')
+  head.replaceChildren(o.before || '')
+  if (o.title) {
+    const em = document.createElement('em')
+    em.textContent = o.title
+    head.append(em)
+  }
+  if (o.after) head.append(o.after)
+  if (!head.textContent) head.textContent = 'Remix'
+  $('remix-text').textContent = o.text || ''
+  $('remix-text').hidden = !o.text
+  $('remix-note').textContent = o.note || ''
+  $('remix-note').hidden = !o.note
+  $('remix-error').textContent = o.error || ''
+  $('remix-error').hidden = !o.error
+  $('remix-desktop').hidden = !o.desktop
+  if (o.desktop) $('remix-desktop-go').href = 'mirg://remix/' + o.desktop
+  $('remix-go').hidden = !o.go
+  $('remix-go').textContent = o.go || ''
+  $('remix-go').disabled = Boolean(o.busy || o.goDisabled)
+  $('remix-cancel').textContent = o.go && !o.goDisabled ? 'Cancel' : 'Close'
+  $('remix-cancel').disabled = Boolean(o.busy)
+}
+
+/** Resolves true when the box's main button is pressed, false when it is closed. */
+function remixChoice() {
+  const box = $('remixbox')
+  return new Promise((resolve) => {
+    const done = (yes) => {
+      $('remix-go').onclick = null
+      box.onclose = null
+      resolve(yes)
+    }
+    $('remix-go').onclick = () => done(true)
+    box.onclose = () => done(false)
+  })
+}
+$('remix-cancel').onclick = () => $('remixbox').close()
+// No closing it with Escape while files are being copied.
+$('remixbox').addEventListener('cancel', (e) => {
+  if ($('remix-cancel').disabled) e.preventDefault()
+})
+
+/**
+ * Downloads a share's files into a project's text files and assets, four at a time, within the web
+ * builder's limits (60 code files of up to 400 KB, 120 pictures, sounds and models, 100 MB). Returns
+ * { files, assets }, or { tooBig: why } when it would not fit.
+ */
+async function remixDownload(start, progress) {
+  const list = (start.files || [])
+    .map((f) => String((f && f.path) || ''))
+    .filter((path) => path && !/^\//.test(path) && !path.split('/').some((s) => s === '' || s === '.' || s === '..') && !path.startsWith('.mirg/') && path !== 'mirg-share.json' && path !== 'mirg-thumb.jpg')
+  const code = list.filter((path) => REMIX_TEXT.test(path)).length
+  if (code > MAX_FILES) return { tooBig: 'it has more than ' + MAX_FILES + ' code files' }
+  if (list.length - code > MAX_ASSETS) return { tooBig: 'it has more than ' + MAX_ASSETS + ' pictures, sounds and models' }
+  if (Number(start.bytes) > MAX_ASSET_TOTAL) return { tooBig: 'it is bigger than ' + MAX_ASSET_TOTAL / 1024 / 1024 + ' MB' }
+  const files = {}
+  const assets = {}
+  let assetBytes = 0
+  let tooBig = null
+  let done = 0
+  const queue = list.slice()
+  const worker = async () => {
+    for (let path = queue.shift(); path && !tooBig; path = queue.shift()) {
+      const url = start.base + path.split('/').map(encodeURIComponent).join('/')
+      let response = null
+      for (let attempt = 0; attempt < 3 && !(response && response.ok); attempt++) response = await fetch(url).catch(() => null)
+      if (!response || !response.ok) throw new Error('Could not copy ' + path + '. Check your connection and try again.')
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (REMIX_TEXT.test(path)) {
+        if (bytes.length > MAX_FILE_BYTES) tooBig = path + ' is over ' + Math.round(MAX_FILE_BYTES / 1000) + ' KB'
+        else files[path] = new TextDecoder().decode(bytes)
+      } else {
+        assetBytes += bytes.length
+        if (assetBytes > MAX_ASSET_TOTAL) tooBig = 'its pictures, sounds and models come to more than ' + MAX_ASSET_TOTAL / 1024 / 1024 + ' MB'
+        else assets[path] = { type: REMIX_TYPES[(path.split('.').pop() || '').toLowerCase()] || 'application/octet-stream', data: base64Of(bytes) }
+      }
+      done++
+      progress(done, list.length)
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()])
+  return tooBig ? { tooBig } : { files, assets, paths: list }
+}
+
+/**
+ * /create?remix=<link name>: sign in first if needed, ask (Remix, Make a copy, or Ask the maker),
+ * copy the files into a new project with a note of where it came from, and open it with the game
+ * running and a welcome in the chat. Too big for the web, it offers the desktop app and makes nothing.
+ */
+async function remixFromLink(slug) {
+  const leave = () => {
+    if (new URLSearchParams(location.search).has('remix')) history.replaceState(null, '', '/create' + location.hash)
+  }
+  if (!session()) {
+    try {
+      await signIn()
+    } catch (e) {
+      return leave()
+    }
+  }
+  const box = $('remixbox')
+  remixShow({ text: 'Checking…', busy: true })
+  if (!box.open) box.showModal()
+  let state
+  try {
+    state = await call('POST', '/remix/state', { slug })
+  } catch (e) {
+    remixShow({ error: e.message })
+    await remixChoice()
+    return leave()
+  }
+  const title = state.title || slug
+  const by = state.handle ? ' by @' + state.handle : ''
+  const maker = state.handle ? '@' + state.handle : 'The maker'
+  const what = state.kind === 'app' ? 'app' : 'game'
+  // Remixing is off: asking the maker, who sees only the asker's username.
+  const askFlow = async () => {
+    const head = { before: 'Remix ', title, after: by + '?' }
+    remixShow(Object.assign({ text: maker + ' has remixing turned off for this ' + what + '. You can ask them to let you: they see only your username.', go: 'Ask the maker' }, head))
+    while (await remixChoice()) {
+      remixShow(Object.assign({ text: 'Asking…', go: 'Ask the maker', busy: true }, head))
+      try {
+        await call('POST', '/remix/ask', { slug })
+        remixShow(Object.assign({ text: 'Asked. Once ' + maker + ' says yes, you can remix it from its page.', go: 'Asked', goDisabled: true }, head))
+      } catch (e) {
+        // It can be remixed after all (the maker just turned it on): start again.
+        if (e.info && e.info.type === 'mirg_remix_open') return remixFromLink(slug)
+        remixShow(Object.assign({ error: e.message, go: 'Ask the maker' }, head))
+        continue
+      }
+      await remixChoice()
+      break
+    }
+    leave()
+  }
+  if (state.can === 'ask') return askFlow()
+  if (state.can === 'asked') {
+    remixShow({ before: 'Remix ', title, after: by + '?', text: 'You asked ' + (state.handle ? '@' + state.handle : 'its maker') + ' to let you remix this. Waiting for their answer.', go: 'Asked', goDisabled: true })
+    await remixChoice()
+    return leave()
+  }
+  if (state.can !== 'remix') {
+    remixShow({ before: '', title, after: by, text: remixReason(state) })
+    await remixChoice()
+    return leave()
+  }
+  const own = Boolean(state.own)
+  const confirmWords = own
+    ? { before: 'Make a copy of ', title, after: '?', text: 'Copying is free. Changes use your Mirg tokens as usual.', go: 'Make a copy' }
+    : { before: 'Remix ', title, after: by + '?', text: 'You get your own copy to change. Copying is free. Changes use your Mirg tokens as usual.', go: 'Remix' }
+  remixShow(confirmWords)
+  if (!(await remixChoice())) return leave()
+  const progress = (n, of) => remixShow(Object.assign({}, confirmWords, { text: 'Copying ' + n + ' of ' + of + ' files…', busy: true }))
+  let start
+  let got
+  try {
+    remixShow(Object.assign({}, confirmWords, { text: 'Copying…', busy: true }))
+    start = await call('POST', '/remix/start', { slug, target: 'web' })
+    got = await remixDownload(start, progress)
+    // The maker shared an update while it was copying: copy again (once), so it is never half of each.
+    if (!got.tooBig) {
+      const after = await call('POST', '/remix/state', { slug }).catch(() => null)
+      if (after && after.version && start.version && after.version !== start.version) {
+        start = await call('POST', '/remix/start', { slug, target: 'web' })
+        got = await remixDownload(start, progress)
+      }
+    }
+  } catch (e) {
+    if (e.info && e.info.type === 'mirg_remix_off' && e.info.ask) return askFlow()
+    remixShow({ before: confirmWords.before, title, after: confirmWords.after, error: e.message })
+    await remixChoice()
+    return leave()
+  }
+  if (got.tooBig) {
+    remixShow({ before: '', title, after: ' is too big for Mirg on the web', text: "Mirg on the web can't hold it: " + got.tooBig + '. Remix it in the desktop app instead.', desktop: start.slug || slug })
+    await remixChoice()
+    return leave()
+  }
+  const name = (start.title || title) + (start.own ? ' copy' : ' remix')
+  const p = blankProject(name)
+  p.files = got.files
+  p.assets = got.assets
+  p.kind = start.kind === 'app' ? 'app' : 'game'
+  // Where it came from, sent with every share of it (remixCopy) so the credit stays.
+  p.remix = {
+    copy: start.copy,
+    slug: start.slug || slug,
+    version: start.version,
+    title: start.title || title,
+    handle: start.handle || state.handle || null,
+    description: start.description || null,
+    kind: p.kind,
+    own: Boolean(start.own),
+    at: new Date().toISOString(),
+    files: got.paths.slice(0, 60)
+  }
+  p.chats[0].items.push({ kind: 'remix', title: p.remix.title, handle: p.remix.handle, own: p.remix.own, app: p.kind === 'app' })
+  await db.put(p).catch(() => undefined)
+  box.onclose = null
+  box.close()
+  history.replaceState(null, '', '/create#g=' + p.id)
+  openProject(p)
+}
+
+/** On the start page: "2 remix requests", when people asked to remix this account's games (answered on mirg.ai/stats). */
+async function showRemixRequests() {
+  const a = $('remix-requests')
+  a.hidden = true
+  if (!session()) return
+  try {
+    const n = Number((await call('POST', '/remix/requests', {})).waiting) || 0
+    if (n > 0 && !project) {
+      a.textContent = (n > 99 ? '99+' : n) + (n === 1 ? ' remix request' : ' remix requests')
+      a.hidden = false
+    }
+  } catch (e) {}
+}
+
 // ---------------------------------------------------------------------------------------------
 
 if (!(await finishGoogleSignIn())) {
@@ -7314,6 +7772,11 @@ if (!(await finishGoogleSignIn())) {
   const fix = q.get('fix')
   const slug = q.get('slug')
   if (fix && /^\d{1,12}$/.test(fix) && slug && /^[a-z0-9-]{3,64}$/.test(slug)) fixFromStats(fix, slug)
+}
+// Arriving from Remix on mirg.ai/play: /create?remix=<link name>
+{
+  const slug = new URLSearchParams(location.search).get('remix')
+  if (slug && /^[a-z0-9-]{3,64}$/.test(slug) && !location.hash) remixFromLink(slug)
 }
 // Arriving from "Make a game" with an idea already typed: /create?idea=...
 const idea = new URLSearchParams(location.search).get('idea')
@@ -7353,6 +7816,8 @@ window.__mirgCreate = {
   compactAt,
   currentModel,
   systemFor,
+  secretFiles,
+  remixFromLink,
   putAsset,
   renderPickers,
   downloadFiles,

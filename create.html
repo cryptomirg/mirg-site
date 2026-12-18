@@ -13,7 +13,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <link rel="canonical" href="https://mirg.ai/create" />
     <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="create.css?v=39" />
+    <link rel="stylesheet" href="create.css?v=40" />
   </head>
   <body>
     <!-- Start: describe a game, or open one made before. -->
@@ -21,6 +21,7 @@
       <header class="bar">
         <a class="logo" href="/"><img src="assets/icon.png?v=2" alt="" />Mirg</a>
         <span class="grow"></span>
+        <a class="comments-new remix-requests" id="remix-requests" href="/stats#remix" title="People asking to remix your games: answer them on your stats page" hidden></a>
         <a class="btn small" href="/stats">Your stats</a>
         <a class="btn small" href="/">Explore</a>
         <span class="account" data-account></span>
@@ -333,6 +334,15 @@
           <label class="check"><input type="checkbox" id="share-phone" checked /> <span>Show it in the Mirg iPhone app <span class="fine">if it passes Mirg's phone check</span></span></label>
           <div class="share-phone-note" id="share-phone-status" role="status" hidden></div>
         </div>
+        <!-- Remixing: the maker's switch, and for a remix the credit to its original maker (create.js showShareRemix). -->
+        <div class="share-remix" id="share-remix-row">
+          <p class="share-remix-credit" id="share-remix-credit" hidden></p>
+          <p class="fine share-remix-changed" id="share-remix-changed" hidden>Change a bit more before it can go on the games page and in the iPhone app.</p>
+          <label class="check"><input type="checkbox" id="share-remix" checked /> Let others remix this</label>
+          <p class="fine share-remix-about" id="share-remix-about">Anyone on Mirg can copy this game and make their own version, with credit to you. You can turn this off any time; remixes already made stay up.</p>
+          <p class="fine share-remix-blocked" id="share-remix-blocked" role="status" hidden></p>
+        </div>
+        <p class="share-secret" id="share-secret" role="alert" hidden></p>
         <p class="fine" id="share-progress"></p>
         <p class="error" id="share-error" hidden></p>
         <div class="link" id="share-link" hidden>
@@ -359,6 +369,22 @@
           <button class="btn primary" type="submit" id="share-go">Share</button>
         </div>
       </form>
+    </dialog>
+
+    <!-- Remix: copy a shared game or app into a new project of your own (/create?remix=<link name>, create.js remixFromLink). -->
+    <dialog id="remixbox" class="modal remix-modal" aria-labelledby="remix-title">
+      <h2 id="remix-title">Remix</h2>
+      <p id="remix-text"></p>
+      <p class="fine" id="remix-note" hidden></p>
+      <p class="error" id="remix-error" hidden></p>
+      <div class="remix-desktop" id="remix-desktop" hidden>
+        <a class="btn small primary" id="remix-desktop-go" href="mirg://remix/">Remix in the desktop app</a>
+        <a href="/download" target="_blank" rel="noopener">Get the desktop app</a>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="remix-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="remix-go">Remix</button>
+      </div>
     </dialog>
 
     <!-- What one message changed, file by file (the "N files changed" button under it). -->
@@ -402,7 +428,7 @@
     </div>
 
     <script src="site.js?v=34"></script>
-    <script src="apphost.js?v=6"></script>
-    <script type="module" src="create.js?v=60"></script>
+    <script src="apphost.js?v=7"></script>
+    <script type="module" src="create.js?v=63"></script>
   </body>
 </html>

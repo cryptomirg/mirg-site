@@ -1468,6 +1468,8 @@ function runGame() {
 }
 /** Where the preview runs with apps on: Mirg's address for shared creations (a local test may set its own). */
 const PREVIEW_ORIGIN = window.__MIRG_PREVIEW_ORIGIN || 'https://play.mirg.ai'
+// The preview frame may show that address and the blob: page it turns into, nothing else (create.html).
+if (window.MirgAppHost) window.MirgAppHost.onlyFrames([PREVIEW_ORIGIN, 'blob:'])
 
 window.addEventListener('message', (e) => {
   if (!frame || e.source !== frame.contentWindow) return

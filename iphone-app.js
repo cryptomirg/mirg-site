@@ -69,6 +69,8 @@
       frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-pointer-lock allow-forms allow-modals allow-downloads')
       MirgAppHost.attach({ frame: frame, slug: name, title: title, origin: got[2] })
       frame.hidden = false
+      // The frame may show this app's own address and nothing else (not even another share on Mirg).
+      MirgAppHost.onlyFrames([got[2]])
       frame.src = got[2] + '/' + name + '/'
     })
     .catch(function (err) {

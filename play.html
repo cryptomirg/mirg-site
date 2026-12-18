@@ -2,6 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- Frames here show only Mirg's shared games and apps (and Cloudflare's human check): a shared app
+         cannot send its frame to another website with what was typed in the address. apphost.js
+         narrows this to the one share shown (MirgAppHost.onlyFrames). -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src https://*.mirg.ai https://challenges.cloudflare.com" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <!-- Safari on an iPhone offers the Mirg iPhone app at the top (Smart App Banner); "Open" opens this
          game there when it is one of the app's games (the app sends any other back to www.mirg.ai).
@@ -147,7 +151,7 @@
     <script src="favs.js?v=1"></script>
     <script src="words.js?v=1"></script>
     <script src="recs.js?v=6"></script>
-    <script src="apphost.js?v=7"></script>
-    <script src="play.js?v=23"></script>
+    <script src="apphost.js?v=8"></script>
+    <script src="play.js?v=24"></script>
   </body>
 </html>

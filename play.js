@@ -166,6 +166,7 @@
       // (tested Nov 2026: every way of embedding it), so the game opens on its own page instead,
       // where it fills the screen and taps work. Computers keep it embedded here.
       var embedded = !matchMedia('(pointer: coarse)').matches
+      if (embedded && window.MirgAppHost) MirgAppHost.onlyFrames([PLAY_HOST])
       if (embedded) frame.src = base + joinQuery
       else launcher(base + joinQuery, t)
       shareButton(t)
@@ -206,6 +207,8 @@
       if (phone) fill(true)
       // A link to an app can carry its own data after # (a whole wheel, a whole bill): hand it on.
       var appHash = /^#[A-Za-z0-9_=-]{1,30000}$/.test(location.hash) ? location.hash : ''
+      // The frame may show this app's own address and nothing else (not even another share on Mirg).
+      MirgAppHost.onlyFrames([origin])
       frame.src = origin + '/' + name + '/' + joinQuery + appHash
     })
     shareButton(t)

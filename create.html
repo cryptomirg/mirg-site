@@ -2,6 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- Frames here show only the preview on Mirg's address for shared creations (play.mirg.ai, then the
+         blob: page it turns into), a game's own srcdoc page, and Cloudflare's human check: what is
+         being made, or remixed, cannot send its frame to another website. create.js narrows this to
+         the preview's address (MirgAppHost.onlyFrames). -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src https://*.mirg.ai blob: https://challenges.cloudflare.com" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Make anything in your browser · Mirg</title>
     <meta name="description" content="Describe a game or an app and Mirg's AI builds it right in your browser, then gives you a link anyone can open. No coding, nothing to install." />
@@ -428,7 +433,7 @@
     </div>
 
     <script src="site.js?v=34"></script>
-    <script src="apphost.js?v=7"></script>
-    <script type="module" src="create.js?v=63"></script>
+    <script src="apphost.js?v=8"></script>
+    <script type="module" src="create.js?v=64"></script>
   </body>
 </html>

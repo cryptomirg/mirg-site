@@ -854,10 +854,25 @@
     })
   }
 
+  /**
+   * From now on, a frame on this page may only show `origins` (and Cloudflare's human check, for the
+   * comment and report forms). The page's own policy (its Content-Security-Policy meta tag) lets
+   * frames show any Mirg address; this narrows it to the one share being shown, before its frame
+   * opens. Without it a shared app could send its frame somewhere else with what was typed in the
+   * address, even to another share on Mirg that reads its own address and passes it on. A page's
+   * policy can only ever be narrowed, so call this once, with every address the page will frame.
+   */
+  function onlyFrames(origins) {
+    var policy = document.createElement('meta')
+    policy.httpEquiv = 'Content-Security-Policy'
+    policy.content = 'frame-src ' + origins.join(' ') + ' https://challenges.cloudflare.com'
+    document.head.appendChild(policy)
+  }
+
   /** The iPhone app's page: where the sign-in and device id come from (see the top of this file). Call before attach. */
   function phoneMode(source) {
     phone = { session: source.session, device: source.device }
   }
 
-  window.MirgAppHost = { attach: attach, allowFor: allowFor, askPermissions: askPermissions, ask: ask, originFor: originFor, phone: phoneMode }
+  window.MirgAppHost = { attach: attach, allowFor: allowFor, askPermissions: askPermissions, ask: ask, originFor: originFor, phone: phoneMode, onlyFrames: onlyFrames }
 })()

@@ -2,6 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- Frames here show only Mirg's shared games and apps: a shared app
+         cannot send its frame to another website with what was typed in the address. apphost.js
+         narrows this to the one share shown (MirgAppHost.onlyFrames). -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src https://*.mirg.ai" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex" />
     <meta name="referrer" content="no-referrer" />
@@ -48,7 +52,7 @@
     <div class="note" id="note" hidden>
       <div><strong id="note-title"></strong><p id="note-text"></p></div>
     </div>
-    <script src="apphost.js?v=7"></script>
-    <script src="iphone-app.js?v=1"></script>
+    <script src="apphost.js?v=8"></script>
+    <script src="iphone-app.js?v=2"></script>
   </body>
 </html>

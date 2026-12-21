@@ -3,8 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <!-- Frames here show only Mirg's shared games and apps (and Cloudflare's human check): a shared app
-         cannot send its frame to another website with what was typed in the address. apphost.js
-         narrows this to the one share shown (MirgAppHost.onlyFrames). -->
+         cannot send its frame to another website with what was typed in the address. mirg.ai's worker
+         (site-worker) narrows this to the one share shown, right after this tag, with what the page
+         needs to start it (#play-start); without the worker, apphost.js does (MirgAppHost.onlyFrames). -->
     <meta http-equiv="Content-Security-Policy" content="frame-src https://*.mirg.ai https://challenges.cloudflare.com" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <!-- Safari on an iPhone offers the Mirg iPhone app at the top (Smart App Banner); "Open" opens this
@@ -35,7 +36,7 @@
     <meta name="theme-color" content="#0e0f14" />
     <meta name="robots" content="noindex" />
         <link rel="icon" href="assets/icon.png?v=2" />
-    <link rel="stylesheet" href="styles.css?v=46" />
+    <link rel="stylesheet" href="styles.css?v=47" />
   </head>
   <body>
     <header class="site">
@@ -59,12 +60,143 @@
         <div class="wrap">
           <div class="play-frame" id="play-frame">
             <iframe id="play-game" title="The game" allow="fullscreen; gamepad; autoplay; clipboard-write; web-share" allowfullscreen sandbox="allow-scripts allow-same-origin allow-pointer-lock"></iframe>
+            <!-- Until the game has loaded: its picture (once known) and a spinner. -->
+            <div class="play-loading" id="play-loading" role="status" aria-label="Loading the game"><span class="play-spinner"></span></div>
             <button class="play-exit" id="play-exit" type="button" aria-label="Exit full screen" hidden>×</button>
             <div class="play-missing" id="play-missing" hidden>
               <strong id="play-missing-title">This game isn't shared any more.</strong>
               <span id="play-missing-why">The link may be mistyped, or its maker stopped sharing it.</span>
+              <button class="btn" id="play-retry" type="button" hidden>Try again</button>
             </div>
           </div>
+          <script>
+            // Starts the game at once, before the scripts at the bottom of the page have loaded. mirg.ai's
+            // worker (site-worker) wrote in where it is (#play-start), with Mirg's own answer for whether
+            // it is a game or an app, and narrowed this page's frames to that one address. On a computer
+            // the game opens here, under its picture and a spinner until its frame has loaded. Phones and
+            // tablets get its picture with a big Play button, which opens it on its own page (play.js
+            // says why). An app waits for play.js, which hosts it (apphost.js) and may ask about devices
+            // first. Without #play-start, play.js does all of this once it knows the game.
+            // window.mirgPlay is how play.js carries on from here.
+            ;(function () {
+              var q = new URLSearchParams(location.search)
+              var g = q.get('g') || ''
+              var join = /^[A-Za-z0-9_-]{1,64}$/.test(q.get('join') || '') ? '?join=' + q.get('join') : ''
+              var frame = document.getElementById('play-game')
+              var cover = document.getElementById('play-loading')
+              var start = null
+              try {
+                start = JSON.parse(document.getElementById('play-start').textContent)
+              } catch (e) {}
+              if (!start || start.slug !== g || !/^[a-z0-9-]{3,64}$/.test(g) || ['ok', 'held', 'gone'].indexOf(start.status) < 0) start = null
+              if (start && start.status === 'ok') {
+                // Only the share named in this page's address, at its own address, with the frames
+                // narrowed to that address before it opens.
+                var origin = start.kind === 'game' ? 'https://play.mirg.ai' : start.kind === 'app' && /^https:\/\/[a-f0-9]{20}-app\.mirg\.ai$/.test(start.origin) ? start.origin : ''
+                var narrowed = document.querySelector('meta[http-equiv="Content-Security-Policy"][content="frame-src ' + origin + ' https://challenges.cloudflare.com"]')
+                if (!origin || start.origin !== origin || start.frame !== origin + '/' + g + '/' + join || !narrowed) start = null
+              }
+              // What waits for the game (play.js's extras): run once its frame has loaded, or after 10
+              // seconds, or at once when nothing is loading here.
+              var waiting = []
+              var free = false
+              function release() {
+                if (free) return
+                free = true
+                waiting.splice(0).forEach(function (fn) {
+                  try {
+                    fn()
+                  } catch (e) {}
+                })
+              }
+              function picture(src) {
+                if (!src || cover.querySelector('img')) return
+                var pic = new Image()
+                pic.alt = ''
+                pic.onerror = function () {
+                  pic.remove()
+                }
+                pic.src = src
+                cover.insertBefore(pic, cover.firstChild)
+              }
+              // Messages the game sends before play.js listens (an online lobby's invite link).
+              var early = []
+              function keep(e) {
+                if (e.source === frame.contentWindow) early.push(e)
+              }
+              addEventListener('message', keep)
+              frame.addEventListener('load', function () {
+                // Every frame first holds an empty page of its own; only the game's page counts.
+                try {
+                  if (frame.contentWindow.location.href === 'about:blank') return
+                } catch (e) {}
+                cover.hidden = true
+                release()
+              })
+              var play = (window.mirgPlay = {
+                /** What the worker said: { slug, status } and, when it may be played, the rest; or null. */
+                start: start,
+                /** Whether the game was started here (its frame, or the Play button). */
+                started: false,
+                /** The game's picture and the spinner, while it loads. */
+                cover: function (src) {
+                  cover.hidden = false
+                  picture(src)
+                },
+                /** Opens the game in the frame, under its picture until it has loaded. */
+                open: function (src, pic) {
+                  play.started = true
+                  play.cover(pic)
+                  frame.src = src
+                  setTimeout(release, 10000)
+                },
+                /** The game's picture with a big Play button, which opens the game on its own page. */
+                launcher: function (href, title, pic) {
+                  play.started = true
+                  frame.hidden = true
+                  cover.hidden = true
+                  // No Full screen button under it (styles.css).
+                  frame.parentNode.classList.add('launched')
+                  var a = document.createElement('a')
+                  a.className = 'play-launch'
+                  a.href = href
+                  a.setAttribute('aria-label', 'Play ' + title)
+                  var img = new Image()
+                  img.alt = ''
+                  img.onerror = function () {
+                    img.remove()
+                  }
+                  if (pic) img.src = pic
+                  var button = document.createElement('span')
+                  button.className = 'play-launch-button'
+                  button.textContent = '▶ Play'
+                  if (pic) a.appendChild(img)
+                  a.appendChild(button)
+                  frame.parentNode.appendChild(a)
+                  release()
+                  return a
+                },
+                /** Nothing to load here (a message instead of the game): no spinner, nothing waits. */
+                stop: function () {
+                  cover.hidden = true
+                  release()
+                },
+                /** fn once the game has loaded (or nothing is loading). */
+                afterGame: function (fn) {
+                  if (free) fn()
+                  else waiting.push(fn)
+                },
+                /** The messages the game sent so far; later ones go straight to play.js. */
+                messages: function () {
+                  removeEventListener('message', keep)
+                  return early.splice(0)
+                }
+              })
+              if (!start || start.status !== 'ok' || start.kind !== 'game') return
+              if (matchMedia('(pointer: coarse)').matches) play.launcher(start.frame, start.title, start.picture)
+              else play.open(start.frame, start.picture)
+            })()
+          </script>
           <div class="play-bar">
             <button class="btn" id="play-full" type="button">Full screen</button>
             <button class="btn primary" id="play-invite" type="button" hidden>Invite a friend</button>
@@ -147,11 +279,11 @@
         <span data-version></span>
       </div>
     </footer>
-    <script src="site.js?v=34"></script>
+    <script src="site.js?v=35"></script>
     <script src="favs.js?v=1"></script>
     <script src="words.js?v=1"></script>
     <script src="recs.js?v=6"></script>
     <script src="apphost.js?v=8"></script>
-    <script src="play.js?v=24"></script>
+    <script src="play.js?v=25"></script>
   </body>
 </html>

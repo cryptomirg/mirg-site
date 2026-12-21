@@ -196,38 +196,78 @@
     chromeos: "The Mirg app can't be installed on a Chromebook, so make your game in your browser instead. Nothing to install."
   }
 
-  var releaseUrls = fetch('https://api.github.com/repos/' + REPO + '/releases/latest')
-    .then(function (r) {
-      return r.ok ? r.json() : null
-    })
-    .then(function (release) {
-      if (!release) return {}
-      var find = function (test) {
-        var asset = (release.assets || []).find(function (a) {
-          return test(a.name)
-        })
-        return asset ? asset.browser_download_url : null
-      }
-      var version = (release.tag_name || '').replace(/^v/, '')
-      document.querySelectorAll('[data-version]').forEach(function (el) {
-        if (version) el.textContent = 'Version ' + version
+  // The newest release: its version and installers, from GitHub, or as this browser kept them for an
+  // hour (GitHub answers each visitor at most 60 times an hour, and it is the same on every page).
+  var KEPT = 'mirg-release'
+  function newest() {
+    try {
+      var kept = JSON.parse(localStorage.getItem(KEPT) || 'null')
+      if (kept && Date.now() - kept.at < 60 * 60 * 1000 && kept.urls) return Promise.resolve(kept)
+    } catch (e) {}
+    return fetch('https://api.github.com/repos/' + REPO + '/releases/latest')
+      .then(function (r) {
+        return r.ok ? r.json() : null
       })
-      return {
-        'mac-arm64': find(function (n) {
-          return /-arm64\.dmg$/.test(n)
-        }),
-        'mac-x64': find(function (n) {
-          return /\.dmg$/.test(n) && !/arm64/.test(n)
-        }),
-        // Present only once a release includes the Windows installer; the page changes itself when it does.
-        windows: find(function (n) {
-          return /Setup.*\.exe$/.test(n)
-        })
+      .then(function (release) {
+        if (!release) return { version: '', urls: {} }
+        var find = function (test) {
+          var asset = (release.assets || []).find(function (a) {
+            return test(a.name)
+          })
+          return asset ? asset.browser_download_url : null
+        }
+        var found = {
+          at: Date.now(),
+          version: (release.tag_name || '').replace(/^v/, ''),
+          urls: {
+            'mac-arm64': find(function (n) {
+              return /-arm64\.dmg$/.test(n)
+            }),
+            'mac-x64': find(function (n) {
+              return /\.dmg$/.test(n) && !/arm64/.test(n)
+            }),
+            // Present only once a release includes the Windows installer; the page changes itself when it does.
+            windows: find(function (n) {
+              return /Setup.*\.exe$/.test(n)
+            })
+          }
+        }
+        try {
+          localStorage.setItem(KEPT, JSON.stringify(found))
+        } catch (e) {}
+        return found
+      })
+      .catch(function () {
+        return { version: '', urls: {} }
+      })
+  }
+  function showVersion(found) {
+    document.querySelectorAll('[data-version]').forEach(function (el) {
+      if (found.version) el.textContent = 'Version ' + found.version
+    })
+  }
+
+  // Only pages with something to show from it ask. A page whose only use for it is the version in its
+  // footer (the play page, say) asks once it has loaded and is idle, so it holds nothing up: on the
+  // play page that is after the game.
+  var buttons = document.querySelector('[data-download], [data-platform-note], [data-platform]')
+  if (!buttons) {
+    if (!document.querySelector('[data-version]')) return
+    var later = function () {
+      var ask = function () {
+        newest().then(showVersion)
       }
-    })
-    .catch(function () {
-      return {}
-    })
+      if (window.requestIdleCallback) requestIdleCallback(ask)
+      else setTimeout(ask, 1)
+    }
+    if (document.readyState === 'complete') later()
+    else window.addEventListener('load', later)
+    return
+  }
+  var releaseUrls = newest().then(function (found) {
+    showVersion(found)
+    return found.urls
+  })
 
   Promise.all([detect(), releaseUrls]).then(function (found) {
     var platform = found[0]

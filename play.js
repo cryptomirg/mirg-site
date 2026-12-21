@@ -10,24 +10,42 @@
   var frame = document.getElementById('play-game')
   var title = document.getElementById('play-title')
   var missing = document.getElementById('play-missing')
+  var retry = document.getElementById('play-retry')
+  // The frame, its loading picture and the Play button, set up by play.html before this file loaded
+  // (it may have started the game already), and what waits until the game has loaded.
+  var play = window.mirgPlay
+  // Everything the game doesn't need (suggestions and their pictures, comments, the maker's name, the
+  // remix button, the heart's state, translations) waits until the game has loaded, so it doesn't
+  // compete with the game for the connection. The play count and the suggestions' note of this play
+  // only wait until the page is idle, so a short visit still counts.
+  var afterGame = play.afterGame
+  function idle(fn) {
+    if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 2000 })
+    else setTimeout(fn, 500)
+  }
   // The title and description in this visitor's language (words.js), when Mirg has them: asked for
-  // at once, used when the title and description arrive.
+  // once the game has loaded, used when the title and description arrive.
   var words = window.mirgWords
-  var translated = !words || !words.lang || !/^[a-z0-9-]{3,64}$/.test(name)
-    ? Promise.resolve(null)
-    : fetch('https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/public_games?select=tr:translations->' + words.lang + '&slug=eq.' + name, {
-        headers: { apikey: 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp', authorization: 'Bearer sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp' }
-      })
-        .then(function (r) {
-          return r.ok ? r.json() : []
+  var translating = null
+  function translated() {
+    if (translating) return translating
+    translating = !words || !words.lang || !/^[a-z0-9-]{3,64}$/.test(name)
+      ? Promise.resolve(null)
+      : fetch('https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/public_games?select=tr:translations->' + words.lang + '&slug=eq.' + name, {
+          headers: { apikey: 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp', authorization: 'Bearer sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp' }
         })
-        .then(function (rows) {
-          var tr = rows && rows[0] && rows[0].tr
-          return tr && typeof tr === 'object' && (tr.title || tr.description) ? tr : null
-        })
-        .catch(function () {
-          return null
-        })
+          .then(function (r) {
+            return r.ok ? r.json() : []
+          })
+          .then(function (rows) {
+            var tr = rows && rows[0] && rows[0].tr
+            return tr && typeof tr === 'object' && (tr.title || tr.description) ? tr : null
+          })
+          .catch(function () {
+            return null
+          })
+    return translating
+  }
   // "Translated · Show original" under the title, once, if anything here is translated.
   function wordsToggle() {
     if (document.getElementById('play-words') || !words.toggle) return
@@ -40,8 +58,11 @@
   }
   function gone() {
     title.textContent = 'Game not found'
+    document.getElementById('play-missing-title').textContent = "This game isn't shared any more."
+    document.getElementById('play-missing-why').textContent = 'The link may be mistyped, or its maker stopped sharing it.'
     frame.hidden = true
     missing.hidden = false
+    play.stop()
   }
   // Mirg is looking at this version before anyone can play it (see play-check on the server).
   function held() {
@@ -50,7 +71,27 @@
     document.getElementById('play-missing-why').textContent = 'Mirg looks at some games before anyone can play them. Try again a little later.'
     frame.hidden = true
     missing.hidden = false
+    play.stop()
   }
+  // Mirg could not be reached to say what the game is (no connection, or no answer in time): not the
+  // same as the game being gone, so the page says so and offers to try again.
+  function failed() {
+    if (title.textContent === 'Loading the game…') title.textContent = "Couldn't load the game"
+    document.getElementById('play-missing-title').textContent = "Couldn't load this game."
+    document.getElementById('play-missing-why').textContent = 'Check your connection, then try again.'
+    retry.hidden = false
+    frame.hidden = true
+    missing.hidden = false
+    play.stop()
+  }
+  retry.addEventListener('click', function () {
+    retry.hidden = true
+    missing.hidden = true
+    frame.hidden = false
+    if (title.textContent === "Couldn't load the game") title.textContent = 'Loading the game…'
+    play.cover()
+    load()
+  })
   // One play per visitor per game per day, so reloading the page does not add to the count.
   function countPlay() {
     var key = 'mirg-played-' + name
@@ -68,8 +109,8 @@
   }
   // Suggestions (recs.js): note this play, then every 30 seconds the page stays in view note the time
   // played, so the suggestions learn what this visitor likes. On phones the game opens on its own
-  // page, so only the opening is noted. Below the game, "Play next".
-  function suggest(embedded) {
+  // page, so only the opening is noted.
+  function notePlay(embedded) {
     var recs = window.mirgRecs
     if (!recs) return
     recs.note(name, 0, new URLSearchParams(location.search).get('from'))
@@ -82,7 +123,10 @@
         if (++noted >= 480) clearInterval(timer)
       }, 30000)
     }
-    recs.show({ box: document.getElementById('play-next'), list: document.getElementById('play-next-list'), current: name, count: 4 })
+  }
+  // Below the game, "Play next", with each game's picture.
+  function suggest() {
+    if (window.mirgRecs) window.mirgRecs.show({ box: document.getElementById('play-next'), list: document.getElementById('play-next-list'), current: name, count: 4 })
   }
   // Under the game: what the creator wrote about it, and its tags, each a link to more games like it.
   function about(info) {
@@ -93,7 +137,7 @@
       var p = document.getElementById('play-desc')
       p.textContent = desc
       p.hidden = false
-      translated.then(function (tr) {
+      translated().then(function (tr) {
         if (!tr || !tr.description) return
         words.put(p, desc, tr.description)
         wordsToggle()
@@ -137,20 +181,92 @@
       })
       .catch(function () {})
   }
-  if (!/^[a-z0-9-]{3,64}$/.test(name)) return gone()
   var base = PLAY_HOST + '/' + name + '/'
-  fetch(base + 'mirg-share.json')
-    .then(function (r) {
-      if (r.status === 423) throw new Error('held')
-      if (!r.ok) throw new Error('missing')
-      return r.json()
+
+  // What the game is (mirg-share.json, which play.mirg.ai answers from Mirg's records): asked with a
+  // time limit, and twice more when no answer comes, so a moment's bad connection is not taken for a
+  // game that's gone. Rejects with 'held', 'gone' or 'failed' (no answer after three tries).
+  var SHARE_WAIT = 8000
+  var SHARE_AGAIN = [1000, 3000]
+  function shareInfo() {
+    function once() {
+      var stop = typeof AbortController === 'function' ? new AbortController() : null
+      var timer = 0
+      var late = new Promise(function (resolve, reject) {
+        timer = setTimeout(function () {
+          if (stop) stop.abort()
+          reject(new Error('failed'))
+        }, SHARE_WAIT)
+      })
+      var asked = fetch(base + 'mirg-share.json', stop ? { signal: stop.signal } : undefined).then(
+        function (r) {
+          if (r.status === 423) throw new Error('held')
+          if (r.status === 404 || r.status === 410) throw new Error('gone')
+          if (!r.ok) throw new Error('failed')
+          return r.json().then(
+            function (info) {
+              if (!info || typeof info !== 'object') throw new Error('failed')
+              return info
+            },
+            function () {
+              throw new Error('failed')
+            }
+          )
+        },
+        function () {
+          if (stop && stop.signal.aborted) throw new Error('failed')
+          // No answer this page may read: a broken connection, or play.mirg.ai saying the game is not
+          // there (its "not found" answers are not marked readable by other sites). Asking once more
+          // without reading the answer tells them apart: only a broken connection fails again.
+          return fetch(base + 'mirg-share.json', { mode: 'no-cors', cache: 'no-store' }).then(
+            function () {
+              throw new Error('gone')
+            },
+            function () {
+              throw new Error('failed')
+            }
+          )
+        }
+      )
+      return Promise.race([asked, late]).then(
+        function (info) {
+          clearTimeout(timer)
+          return info
+        },
+        function (err) {
+          clearTimeout(timer)
+          throw err
+        }
+      )
+    }
+    function attempt(n) {
+      return once().catch(function (err) {
+        if (err.message !== 'failed' || n >= SHARE_AGAIN.length) throw err
+        return new Promise(function (resolve) {
+          setTimeout(resolve, SHARE_AGAIN[n])
+        }).then(function () {
+          return attempt(n + 1)
+        })
+      })
+    }
+    return attempt(0)
+  }
+  function load() {
+    shareInfo().then(show, function (err) {
+      if (err.message === 'held') held()
+      else if (err.message === 'gone') gone()
+      else failed()
     })
-    .then(function (info) {
-      var t = String(info.title || 'A game made with Mirg').slice(0, 80)
-      title.textContent = t
-      // A game listed on mirg.ai keeps the title its worker gave it for search engines (site-worker).
-      if (!document.querySelector('link[rel="canonical"]')) document.title = t + ' · Made with Mirg'
-      translated.then(function (tr) {
+  }
+
+  // What the page shows once it knows what the game is: the game (or app), and its buttons.
+  function show(info) {
+    var t = String(info.title || 'A game made with Mirg').slice(0, 80)
+    title.textContent = t
+    // A game listed on mirg.ai keeps the title its worker gave it for search engines (site-worker).
+    if (!document.querySelector('link[rel="canonical"]')) document.title = t + ' · Made with Mirg'
+    afterGame(function () {
+      translated().then(function (tr) {
         if (!tr || !tr.title) return
         words.put(title, t, tr.title)
         wordsToggle()
@@ -160,29 +276,34 @@
         tab()
         document.addEventListener('mirg-words', tab)
       })
-      appNudge.game = info.kind !== 'app' || info.shown === 'game'
-      if (info.kind === 'app' && window.MirgAppHost) return startApp(info, t)
-      // Phones and tablets: iPhone Safari does not pass taps to a game embedded from play.mirg.ai
-      // (tested Nov 2026: every way of embedding it), so the game opens on its own page instead,
-      // where it fills the screen and taps work. Computers keep it embedded here.
-      var embedded = !matchMedia('(pointer: coarse)').matches
+    })
+    appNudge.game = info.kind !== 'app' || info.shown === 'game'
+    if (info.kind === 'app' && window.MirgAppHost) return startApp(info, t)
+    // Phones and tablets: iPhone Safari does not pass taps to a game embedded from play.mirg.ai
+    // (tested Nov 2026: every way of embedding it), so the game opens on its own page instead,
+    // where it fills the screen and taps work. Computers keep it embedded here.
+    var embedded = !matchMedia('(pointer: coarse)').matches
+    if (!play.started) {
       if (embedded && window.MirgAppHost) MirgAppHost.onlyFrames([PLAY_HOST])
-      if (embedded) frame.src = base + joinQuery
-      else launcher(base + joinQuery, t)
-      shareButton(t)
-      inviteButton(t)
-      favButton(t, info.kind)
-      remix(t, info.kind === 'app' ? 'app' : 'game')
+      if (embedded) play.open(base + joinQuery, picture())
+      else play.launcher(base + joinQuery, t, picture())
+    }
+    if (!embedded) launched()
+    shareButton(t)
+    inviteButton(t)
+    favButton(t, info.kind)
+    reporting()
+    idle(function () {
       countPlay()
-      suggest(embedded)
+      notePlay(embedded)
+    })
+    afterGame(function () {
+      remix(t, info.kind === 'app' ? 'app' : 'game')
+      suggest()
       credit()
       comments()
-      reporting()
     })
-    .catch(function (err) {
-      if (err && err.message === 'held') held()
-      else gone()
-    })
+  }
   // An app: it stays inside this page on every device, because this page keeps its data and its
   // visitors' sign-in for it (apphost.js). Before it loads, Mirg asks the visitor about any device it
   // wants (microphone, camera, location): the frame can only be given them before it opens.
@@ -196,6 +317,7 @@
       frame.title = 'The app'
     }
     var phone = matchMedia('(pointer: coarse)').matches
+    play.cover(picture())
     // Each app runs at its own address (see MirgAppHost.originFor), apart from every other app.
     Promise.all([MirgAppHost.askPermissions(name, t, Array.isArray(info.permissions) ? info.permissions : []), MirgAppHost.originFor(name)]).then(function (got) {
       var allowed = got[0]
@@ -208,17 +330,24 @@
       // A link to an app can carry its own data after # (a whole wheel, a whole bill): hand it on.
       var appHash = /^#[A-Za-z0-9_=-]{1,30000}$/.test(location.hash) ? location.hash : ''
       // The frame may show this app's own address and nothing else (not even another share on Mirg).
+      // (mirg.ai's worker has narrowed it to the same address already, when it knew the app.)
       MirgAppHost.onlyFrames([origin])
-      frame.src = origin + '/' + name + '/' + joinQuery + appHash
+      play.open(origin + '/' + name + '/' + joinQuery + appHash)
     })
     shareButton(t)
     inviteButton(t)
     favButton(t, info.shown === 'game' ? 'game' : 'app')
-    remix(t, info.shown === 'game' ? 'game' : 'app')
-    countPlay()
-    credit()
-    comments()
     reporting()
+    idle(countPlay)
+    afterGame(function () {
+      remix(t, info.shown === 'game' ? 'game' : 'app')
+      credit()
+      comments()
+    })
+  }
+  // The game's picture: as mirg.ai's worker found it, or from play.mirg.ai (dropped if there is none).
+  function picture() {
+    return play.start ? play.start.picture : base + 'mirg-thumb.jpg'
   }
 
   // ---------- comments ----------
@@ -558,26 +687,12 @@
     exit.hidden = !on
     appNudge.filled(on)
   }
-  // The game's picture with a big Play button, which opens the game on its own page.
-  function launcher(base, t) {
-    frame.hidden = true
+  // The game's picture with a big Play button (play.html's mirgPlay.launcher), which opens the game on
+  // its own page: no Full screen button, and the app card (above) knows when the game was opened.
+  function launched() {
     document.getElementById('play-full').hidden = true
-    var a = document.createElement('a')
-    a.className = 'play-launch'
-    a.href = base
-    a.setAttribute('aria-label', 'Play ' + t)
-    var bare = base.split('?')[0]
-    var pic = new Image()
-    pic.alt = ''
-    pic.onerror = function () { pic.remove() }
-    pic.src = bare + 'mirg-thumb.jpg'
-    var button = document.createElement('span')
-    button.className = 'play-launch-button'
-    button.textContent = '▶ Play'
-    a.appendChild(pic)
-    a.appendChild(button)
-    a.addEventListener('click', appNudge.leaving)
-    document.getElementById('play-frame').appendChild(a)
+    var a = box.querySelector('.play-launch')
+    if (a) a.addEventListener('click', appNudge.leaving)
   }
 
   // Share: on a phone, the phone's own share panel (Messages, WhatsApp…); elsewhere, copy the link.
@@ -613,7 +728,8 @@
     var button = favs.heart({ slug: name, title: t, kind: kind === 'app' ? 'app' : 'game' }, { label: true })
     button.id = 'play-fav'
     share.parentNode.insertBefore(button, share.nextSibling)
-    favs.load()
+    // Whether it is already a favorite: asked once the game has loaded.
+    afterGame(favs.load)
   }
 
   // ---------- remix ----------
@@ -904,7 +1020,7 @@
       linkBox.focus()
       linkBox.select()
     }
-    window.addEventListener('message', function (e) {
+    function heard(e) {
       var d = e.data
       if (e.source !== frame.contentWindow || !d || (d.mirgOnline !== 'lobby' && d.mirgOnline !== 'show') || typeof d.link !== 'string') return
       var m = own.exec(d.link)
@@ -913,7 +1029,10 @@
       button.hidden = false
       if (d.mirgOnline === 'show') show(link, true)
       else if (!linkBox.hidden) show(link, false)
-    })
+    }
+    window.addEventListener('message', heard)
+    // What the game said before this file loaded (play.html kept it).
+    play.messages().forEach(heard)
     button.addEventListener('click', function () {
       if (!link) return
       if (navigator.share && matchMedia('(pointer: coarse)').matches) {
@@ -944,4 +1063,14 @@
     }, 600)
   })
   exit.addEventListener('click', function () { fill(false) })
+
+  // ---------- off it goes ----------
+  // When mirg.ai's worker said what the game is (play.html has started it already), there is nothing
+  // to ask; otherwise play.mirg.ai is asked (mirg-share.json).
+  var known = play.start
+  if (!/^[a-z0-9-]{3,64}$/.test(name)) gone()
+  else if (known && known.status === 'held') held()
+  else if (known && known.status === 'gone') gone()
+  else if (known) show(known)
+  else load()
 })()

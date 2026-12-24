@@ -526,28 +526,35 @@
     // files go to the Gemini model of the same tier, since only Gemini reads audio and video.
     var AI_TIERS = {
       standard: { text: ['anthropic', 'claude-haiku-5-5'], media: ['gemini', 'gemini-3.5-flash-lite'] },
-      smart: { text: ['anthropic', 'claude-sonnet-5-5'], media: ['gemini', 'gemini-4-hydrogen'] },
-      best: { text: ['anthropic', 'claude-opus-5-5'], media: ['gemini', 'gemini-4-carbon'] }
+      smart: { text: ['anthropic', 'claude-sonnet-5-6'], media: ['gemini', 'gemini-helium'] },
+      best: { text: ['anthropic', 'claude-opus-5-6'], media: ['gemini', 'gemini-4-carbon'] }
     }
     var AI_MODELS = {
       'claude-haiku-5-5': ['anthropic', 'standard'],
-      'claude-sonnet-5-5': ['anthropic', 'smart'],
-      'claude-opus-5-5': ['anthropic', 'best'],
+      'claude-sonnet-5-6': ['anthropic', 'smart'],
+      'claude-opus-5-6': ['anthropic', 'best'],
       'claude-fable-5-2': ['anthropic', 'best'],
       'gpt-6-luna': ['openai', 'standard'],
+      'gpt-6.1-terra': ['openai', 'smart'],
       'gpt-6.2-sol': ['openai', 'smart'],
       'gpt-6.3-astra': ['openai', 'best'],
-      'gpt-6.2-astra': ['openai', 'best'],
       'gemini-3.5-flash-lite': ['gemini', 'standard'],
+      'gemini-helium': ['gemini', 'smart'],
+      'gemini-4-neon': ['gemini', 'best'],
+      'gemini-4-carbon': ['gemini', 'best'],
+      // Older names, for apps already made with them.
+      'claude-sonnet-5-5': ['anthropic', 'smart'],
+      'claude-opus-5-5': ['anthropic', 'best'],
+      'gpt-6.2-astra': ['openai', 'best'],
       'gemini-4-hydrogen': ['gemini', 'smart'],
-      'gemini-4-argon': ['gemini', 'best'],
-      'gemini-4-carbon': ['gemini', 'best']
+      'gemini-4-argon': ['gemini', 'best']
     }
     // Dollars per million tokens (input, output), to keep each app within its daily allowance.
     var AI_PRICES = {
-      'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20], 'claude-fable-5-2': [8, 40],
-      'gpt-6-luna': [0.1, 0.5], 'gpt-6.2-sol': [2, 10], 'gpt-6.3-astra': [8, 40], 'gpt-6.2-astra': [8, 40],
-      'gemini-3.5-flash-lite': [0.3, 2.5], 'gemini-4-hydrogen': [1.5, 7.5], 'gemini-4-argon': [4, 20], 'gemini-4-carbon': [4, 20]
+      'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-6': [2, 10], 'claude-opus-5-6': [4, 20], 'claude-fable-5-2': [8, 40],
+      'gpt-6-luna': [0.1, 0.5], 'gpt-6.1-terra': [1, 5], 'gpt-6.2-sol': [2, 10], 'gpt-6.3-astra': [8, 40],
+      'gemini-3.5-flash-lite': [0.3, 2.5], 'gemini-helium': [1.5, 7.5], 'gemini-4-neon': [3, 15], 'gemini-4-carbon': [4, 20],
+      'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20], 'gpt-6.2-astra': [8, 40], 'gemini-4-hydrogen': [1.5, 7.5], 'gemini-4-argon': [4, 20]
     }
     function pickModel(a) {
       var want = a.model === undefined || a.model === null || a.model === '' ? 'standard' : String(a.model)

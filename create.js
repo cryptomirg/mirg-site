@@ -856,7 +856,7 @@ function titleOf(files) {
 // Pictures and 3D models the agent made, kept beside the text files in project.assets:
 // path -> { type, data (base64), width, height }. They cost the user's tokens, so Restore keeps them.
 
-const IMAGE_MODEL = 'gpt-image-2.5-flare'
+const IMAGE_MODEL = 'gpt-image-2.6-flare'
 // Room for Mirg Library items (a PBR texture is 4 or 5 files). 100 MB is also the most a shared game can be.
 const MAX_ASSETS = 120
 const MAX_ASSET_TOTAL = 100 * 1024 * 1024
@@ -2857,25 +2857,39 @@ function fileChanged(path) {
 // ---------------------------------------------------------------------------------------------
 // Choices: model, thinking level, preview size. Remembered in this browser.
 
+// The iPhone app reads the same list from models.json: change both together, with src/shared/types.ts
+// (scripts/check-models.mjs compares them).
 const MODELS = [
-  { id: 'claude-opus-5-5', label: 'Opus 5.5', group: 'Claude', hint: 'Best for building.' },
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', group: 'Claude', hint: 'Faster and half the cost.' },
+  { id: 'claude-opus-5-6', label: 'Opus 5.6', group: 'Claude', hint: 'Best for building.' },
+  { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', group: 'Claude', hint: 'Faster and half the cost.' },
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5', group: 'Claude', hint: 'Fastest and cheapest. Good for small tweaks.' },
   { id: 'claude-fable-5-2', label: 'Fable 5.2', group: 'Claude', hint: 'Most capable, most expensive.' },
   { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', group: 'OpenAI', hint: "OpenAI's most capable model." },
   { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', group: 'OpenAI', hint: 'Near-Astra quality at lower cost.' },
+  { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', group: 'OpenAI', hint: 'Fast, and half the cost of Sol.' },
   { id: 'gpt-6-luna', label: 'GPT-6 Luna', group: 'OpenAI', hint: "OpenAI's fastest, cheapest model." },
   { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', group: 'Google', hint: "Google's most capable model." },
-  { id: 'gemini-4-argon', label: 'Gemini 4 Argon', group: 'Google', hint: 'Near-Carbon quality, faster.' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', group: 'Google', hint: 'Fast and inexpensive.' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', group: 'Google', hint: 'Close to Carbon, faster and cheaper.' },
+  { id: 'gemini-helium', label: 'Gemini Helium', group: 'Google', hint: 'Fast and inexpensive.' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', group: 'More models', hint: 'The previous Opus.' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', group: 'More models', hint: 'The previous Sonnet.' },
   { id: 'claude-fable-5-1', label: 'Fable 5.1', group: 'More models', hint: 'The previous Fable.' },
   { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', group: 'More models', hint: 'The previous Astra.' },
   { id: 'gpt-6-astra', label: 'GPT-6 Astra', group: 'More models', hint: 'Older Astra.' },
   { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', group: 'More models', hint: 'The previous Sol.' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', group: 'More models', hint: 'The model before Helium.' },
   { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)', group: 'More models', hint: 'Older Pro.' },
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', group: 'More models', hint: 'The previous Flash.' },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', group: 'More models', hint: 'The previous Haiku.', effort: false, context: 200_000 }
 ]
+// A model a newer one replaced: whoever had picked it is moved to the new one, once.
+const REPLACED = {
+  'claude-opus-5-5': 'claude-opus-5-6',
+  'claude-sonnet-5-5': 'claude-sonnet-5-6',
+  'gpt-6.2-astra': 'gpt-6.3-astra',
+  'gemini-4-hydrogen': 'gemini-helium',
+  'gemini-4-argon': 'gemini-4-carbon'
+}
 const EFFORTS = [
   { id: 'low', label: 'Low', hint: 'Fastest and uses the fewest tokens. Good for small changes.' },
   { id: 'medium', label: 'Medium', hint: 'Balanced. Right for most games.' },
@@ -2912,17 +2926,18 @@ const settings = (() => {
   if (out.device === 'portrait' || out.device === 'landscape') Object.assign(out, { landscape: out.device === 'landscape', device: 'iphone' })
   if (!DEVICES.some((d) => d.id === out.device)) out.device = 'desktop'
   if (!TESTING.some((t) => t.id === out.playtest)) out.playtest = 'quick'
-  // A model a newer one replaced: whoever picked it gets the new one (GPT-6.3 Astra, Dec 11 2026).
-  if (out.model === 'gpt-6.2-astra') out.model = 'gpt-6.3-astra'
+  // Someone who goes back to an older model on purpose, after the move, keeps it.
+  if (REPLACED[out.model] && !(Array.isArray(out.upgraded) && out.upgraded.includes(out.model) && MODELS.some((m) => m.id === out.model))) out.model = REPLACED[out.model]
+  out.upgraded = Object.keys(REPLACED)
   return out
 })()
 const keepSettings = () => store.set('mirg-web-settings', JSON.stringify(settings))
 // Everyone starts on Opus, the free plan included, so a first game impresses. The Sonnet test (Dec
-// 2026): half of the free accounts made while it runs start on Sonnet 5.5 instead (the server's
+// 2026): half of the free accounts made while it runs start on Sonnet instead (the server's
 // 'sonnet-free' switch), to learn whether twice the building makes more people share and come back.
 // A model the user picked is kept either way.
 const planModel = () =>
-  me && me.plan === 'free' && Array.isArray(me.features) && me.features.includes('sonnet-free') ? 'claude-sonnet-5-5' : 'claude-opus-5-5'
+  me && me.plan === 'free' && Array.isArray(me.features) && me.features.includes('sonnet-free') ? 'claude-sonnet-5-6' : 'claude-opus-5-6'
 const currentModel = () => (MODELS.some((m) => m.id === settings.model) ? settings.model : planModel())
 const hasEffort = (model) => !MODELS.some((m) => m.id === model && m.effort === false)
 /** Past this many tokens of conversation it is summarized, as in the app: 150K, or 60% of a smaller model's context window. */
@@ -3598,6 +3613,23 @@ function withFiles(text, files) {
 // while it ran) leaves the saved chat in a state every model refuses, so each send first answers it.
 const NOT_RUN = 'Not run: the page was closed or reloaded before this step finished. Check the files before carrying on.'
 
+/**
+ * Claude keeps its earlier thinking only for as long as everything before it stays word for word the
+ * same, and refuses the chat otherwise. A chat saved before an update to Mirg's own instructions or
+ * tools is such a chat: without the old thinking (all else stays) it goes on. False if there was none.
+ */
+function dropThinking(messages) {
+  let dropped = false
+  for (const m of messages) {
+    if (m.role !== 'assistant' || !Array.isArray(m.content)) continue
+    const kept = m.content.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking')
+    if (kept.length === m.content.length) continue
+    dropped = true
+    m.content = kept.length ? kept : [{ type: 'text', text: '(no reply)' }]
+  }
+  return dropped
+}
+
 const ADAPTERS = {
   anthropic: {
     mend(messages) {
@@ -3657,9 +3689,15 @@ const ADAPTERS = {
       }
       if (opts.noTools) body.tool_choice = { type: 'none' }
       // As in the app: if a safety check declines a request, the API retries it on its recommended model.
-      const fallback = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-fable-5-1'].includes(model)
+      const fallback = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-fable-5-1'].includes(model)
       if (fallback) body.fallbacks = 'default'
-      const response = await postModel('anthropic/v1/messages?beta=true', body, signal, fallback ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : null)
+      let response
+      try {
+        response = await postModel('anthropic/v1/messages?beta=true', body, signal, fallback ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : null)
+      } catch (e) {
+        if (e.status === 400 && /bound to a different conversation/i.test(e.message) && dropThinking(messages)) return this.turn(model, messages, signal, ui, opts)
+        throw e
+      }
       const blocks = []
       let stop = null
       const usage = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
@@ -3703,6 +3741,9 @@ const ADAPTERS = {
           throw new Error((ev.error && ev.error.message) || 'The model stopped with an error.')
         }
       }
+      // A whole reply always says why it stopped. Without that the connection closed partway: say so,
+      // instead of ending as if the work were done.
+      if (!stop) throw new Error('The connection dropped before Mirg finished. Everything before that is saved. Send "keep going" to carry on.')
       const all = blocks.filter(Boolean)
       const text = all
         .filter((b) => b.type === 'text')
@@ -3967,8 +4008,14 @@ async function compact(c, signal) {
   const adapter = ADAPTERS[c.provider]
   const messages = JSON.parse(JSON.stringify(c.messages))
   adapter.addUser(messages, SUMMARY_REQUEST, [])
-  const { text } = await adapter.turn(currentModel(), messages, signal, quietUi, { noTools: true, dryRun: true })
-  const summary = (text || '').trim()
+  let summary = ''
+  try {
+    summary = ((await adapter.turn(currentModel(), messages, signal, quietUi, { noTools: true, dryRun: true })).text || '').trim()
+  } catch (e) {
+    if (e.name === 'AbortError' || signal.aborted) throw e
+    // The person's message is not in the chat yet: carry on without a summary, so it is never lost.
+    // Anything that stands in the way (a limit, no connection) is said when the message itself goes.
+  }
   if (!summary) {
     notice.text = 'Could not summarize the earlier messages; carrying on.'
     refresh(notice)

@@ -833,3 +833,43 @@ var MIRG_APPS_LIVE = true
   }
   window.mirgAppsWords = swap
 })()
+
+// The iPhone app, offered at the top of the page to iPhone visitors. Safari shows Apple's own banner
+// (the apple-itunes-app tag, which also knows if the app is installed). Chrome, the Google app and the
+// browsers inside TikTok, Instagram and others don't, so there this puts one on the same pages. "Get"
+// or the x keeps it away for 30 days, together with the card on the play page (appNudge in play.js,
+// the same saved answer).
+;(function () {
+  var ua = navigator.userAgent || ''
+  if (!/\b(iPhone|iPod)\b/.test(ua) || /MirgGames|MirgApp/.test(ua)) return
+  if (/Version\/[\d.]+ .*Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|GSA\/|DuckDuckGo|Ddg\//.test(ua)) return
+  if (!document.querySelector('meta[name="apple-itunes-app"]')) return
+  var KEY = 'mirg-app-nudge'
+  var state = {}
+  try {
+    state = JSON.parse(localStorage.getItem(KEY) || '{}') || {}
+  } catch (e) {}
+  if (state.quietUntil && Date.now() < state.quietUntil) return
+
+  var bar = document.createElement('aside')
+  bar.className = 'app-bar'
+  bar.id = 'app-bar'
+  bar.setAttribute('aria-label', 'The Mirg iPhone app')
+  bar.innerHTML =
+    '<button type="button" aria-label="Close">\u00d7</button>' +
+    '<img src="assets/icon.png?v=2" alt="" />' +
+    '<div><strong>Mirg for iPhone</strong><span>Make and play games. No ads.</span></div>' +
+    '<a class="btn primary" href="https://apps.apple.com/us/app/mirg/id6830929948">Get</a>'
+  function done() {
+    bar.remove()
+    try {
+      state = JSON.parse(localStorage.getItem(KEY) || '{}') || {}
+      state.quietUntil = Date.now() + 30 * 86400000
+      localStorage.setItem(KEY, JSON.stringify(state))
+    } catch (e) {}
+  }
+  bar.querySelector('button').addEventListener('click', done)
+  // After the tap has opened the App Store.
+  bar.querySelector('a').addEventListener('click', function () { setTimeout(done, 300) })
+  document.body.insertBefore(bar, document.body.firstChild)
+})()

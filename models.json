@@ -1,0 +1,35 @@
+{
+  "updated": "2026-12-24",
+  "start": "claude-opus-5-6",
+  "test": "claude-sonnet-5-6",
+  "models": [
+    { "id": "claude-opus-5-6", "name": "Opus 5.6", "company": "anthropic", "hint": "Best for most games.", "fallback": true },
+    { "id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "company": "anthropic", "hint": "Faster, and uses about half the tokens of Opus.", "fallback": true },
+    { "id": "claude-haiku-5-5", "name": "Haiku 5.5", "company": "anthropic", "hint": "Fastest, and uses the fewest tokens. Good for small changes." },
+    { "id": "claude-fable-5-2", "name": "Fable 5.2", "company": "anthropic", "hint": "The most capable Claude. Can use twice the tokens of Opus.", "fallback": true, "heavy": true },
+    { "id": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "company": "openai", "hint": "OpenAI's most capable model. Can use twice the tokens of Opus.", "heavy": true },
+    { "id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "company": "openai", "hint": "Close to Astra, and uses about half the tokens of Opus." },
+    { "id": "gpt-6.1-terra", "name": "GPT-6.1 Terra", "company": "openai", "hint": "Fast, and uses about a quarter of the tokens of Opus." },
+    { "id": "gpt-6-luna", "name": "GPT-6 Luna", "company": "openai", "hint": "OpenAI's fastest, and uses the fewest tokens. Good for small changes." },
+    { "id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "company": "gemini", "hint": "Google's most capable model. Uses about as many tokens as Opus." },
+    { "id": "gemini-4-neon", "name": "Gemini 4 Neon", "company": "gemini", "hint": "Close to Carbon, and faster." },
+    { "id": "gemini-helium", "name": "Gemini Helium", "company": "gemini", "hint": "Fast, and uses less than half the tokens of Opus." },
+    { "id": "claude-opus-5-5", "name": "Opus 5.5", "company": "anthropic", "hint": "The previous Opus.", "fallback": true, "older": true },
+    { "id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "company": "anthropic", "hint": "The previous Sonnet.", "fallback": true, "older": true },
+    { "id": "claude-fable-5-1", "name": "Fable 5.1", "company": "anthropic", "hint": "The previous Fable. Uses the most tokens of all.", "fallback": true, "heavy": true, "older": true },
+    { "id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "company": "openai", "hint": "The previous Astra.", "heavy": true, "older": true },
+    { "id": "gpt-6-astra", "name": "GPT-6 Astra", "company": "openai", "hint": "Older Astra. Uses the most tokens of all.", "heavy": true, "older": true },
+    { "id": "gpt-6.1-sol", "name": "GPT-6.1 Sol", "company": "openai", "hint": "The previous Sol.", "older": true },
+    { "id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "company": "gemini", "hint": "The model before Helium.", "older": true },
+    { "id": "gemini-3.1-pro-preview", "name": "Gemini 3.1 Pro (preview)", "company": "gemini", "hint": "Older Pro.", "older": true },
+    { "id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "company": "gemini", "hint": "The previous Flash.", "older": true },
+    { "id": "claude-haiku-4-5", "name": "Haiku 4.5", "company": "anthropic", "hint": "The previous Haiku.", "effort": false, "context": 200000, "older": true }
+  ],
+  "replaced": {
+    "claude-opus-5-5": "claude-opus-5-6",
+    "claude-sonnet-5-5": "claude-sonnet-5-6",
+    "gpt-6.2-astra": "gpt-6.3-astra",
+    "gemini-4-hydrogen": "gemini-helium",
+    "gemini-4-argon": "gemini-4-carbon"
+  }
+}

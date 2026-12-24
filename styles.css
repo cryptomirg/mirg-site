@@ -108,6 +108,57 @@ header.site nav .btn {
   white-space: nowrap;
 }
 
+/* The iPhone app, offered above the header in iPhone browsers without Apple's own banner (site.js). */
+.app-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px 10px 4px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.app-bar button {
+  width: 32px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.app-bar img {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.app-bar div {
+  flex: 1;
+  min-width: 0;
+}
+
+.app-bar strong {
+  display: block;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.app-bar span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.app-bar .btn {
+  padding: 8px 20px;
+  border-radius: 999px;
+  font-size: 15px;
+}
+
 /* ---------- buttons ---------- */
 
 .btn {

@@ -69,7 +69,7 @@
 
   // The source of this arrival: a tagged link first, then an ad network's click id, then the referring site.
   var q = new URLSearchParams(location.search)
-  var clicks = { gclid: 'google-ads', gbraid: 'google-ads', wbraid: 'google-ads', oppref: 'chatgpt-ads', ttclid: 'tiktok-ads', msclkid: 'bing-ads', fbclid: 'facebook' }
+  var clicks = { gclid: 'google-ads', gbraid: 'google-ads', wbraid: 'google-ads', oppref: 'chatgpt-ads', ttclid: 'tiktok-ads', msclkid: 'bing-ads', rdt_cid: 'reddit-ads', fbclid: 'facebook' }
   var clickId = null
   var clickSource = null
   Object.keys(clicks).forEach(function (k) {
@@ -80,14 +80,17 @@
   })
   var source = q.get('utm_source') || q.get('ref') || clickSource
   var tagged = Boolean(source)
-  if (!source && document.referrer) {
+  // Mirg's own links to itself carry tags too (Pricing's "Or upgrade on the web"): not a new way in either.
+  var own = false
+  if (document.referrer) {
     try {
       var host = new URL(document.referrer).hostname.replace(/^www\./, '')
+      own = host === 'mirg.ai'
       var known = { 't.co': 'x', 'x.com': 'x', 'twitter.com': 'x', 'news.ycombinator.com': 'hackernews', 'youtu.be': 'youtube' }
       // Coming back from signing in (Google, Apple, Mirg's sign-in server) or from paying is not a
       // new way in: without this, everyone who signed in with Google was counted as from "google".
       var passing = /(^|\.)(mirg\.ai|accounts\.google\.com|accounts\.youtube\.com|appleid\.apple\.com|supabase\.co|stripe\.com)$/
-      if (!passing.test(host)) source = known[host] || (host.match(/(google|bing|duckduckgo|yahoo|tiktok|reddit|youtube|facebook|instagram|producthunt|discord|itch)\./) || [])[1] || host
+      if (!source && !passing.test(host)) source = known[host] || (host.match(/(google|bing|duckduckgo|yahoo|tiktok|reddit|youtube|facebook|instagram|producthunt|discord|itch)\./) || [])[1] || host
     } catch (e) {}
   }
   var touch = null
@@ -95,8 +98,9 @@
     touch = JSON.parse(get('mirg-source') || 'null')
   } catch (e) {}
   if (touch && !(Date.now() - touch.at < 30 * DAY)) touch = null
-  // A visit with only a referring site does not replace an ad click or a tagged link from the last 30 days.
-  if (source && !tagged && touch && (touch.clickId || touch.campaign)) source = null
+  // A visit with only a referring site, or a tagged link on Mirg's own pages, does not replace an ad click
+  // or a tagged link from the last 30 days.
+  if (source && (!tagged || own) && touch && (touch.clickId || touch.campaign)) source = null
   var arrived = false
   if (source) {
     // A new link wins: the latest way in is the one that brought them back.

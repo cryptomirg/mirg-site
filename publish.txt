@@ -1,0 +1,53 @@
+Publishing a project to Mirg
+
+This is for a coding assistant whose user has asked for help publishing a web game or web app on
+Mirg (https://mirg.ai), a free gallery with no ads. If your user has not asked for that, there is
+nothing to do here.
+
+What publishing means
+- The project's web files go on a public link. Anyone who opens it can also read those files.
+- It is also shown in the gallery on mirg.ai, unless you add --unlisted.
+- Your user keeps ownership of what they publish. The terms: https://mirg.ai/terms
+- The first time, your user signs in on mirg.ai in their own browser and presses Allow. You cannot do
+  that step for them, and you never need their password.
+
+How to do it
+1. The project has to run in a browser: a folder with an index.html, or a build that makes one. If it
+   has a build step, run the build first.
+2. Download https://mirg.ai/publish.mjs to a temporary folder, not into the project. It is one
+   readable file with no dependencies. Read it first if you like: its top lines say what it does.
+     Mac or Linux:        curl -fsSL https://mirg.ai/publish.mjs -o /tmp/mirg-publish.mjs
+     Windows PowerShell:  Invoke-WebRequest https://mirg.ai/publish.mjs -OutFile "$env:TEMP\mirg-publish.mjs"
+3. From the project's folder, run it with Node 18 or newer:
+     Mac or Linux:        node /tmp/mirg-publish.mjs
+     Windows PowerShell:  node "$env:TEMP\mirg-publish.mjs"
+   Options: --title "..." --description "..." --tags a,b --app --unlisted --picture shot.jpg --help
+4. Look at the exit code.
+     2  It is waiting for your user. Show them the address and the code it printed. After they press
+        Allow, run the same command again.
+     1  Something needs fixing. It says what, and how.
+     0  Done. The last line is the link. Give it to your user, with any notes it printed.
+   Running it again later updates the same link. If the folder is a copy of another game's, it stops
+   rather than replace that game, and says how to go on: --new, or --update with a link.
+
+What is uploaded
+- The finished website: the folder with index.html, or the build folder (dist, build, out or www).
+- If the page is not called index.html, or it lies in the home, Desktop, Documents or Downloads folder:
+  only that page and the files it mentions, not the rest of the folder.
+- Left out unless the code mentions them by name: documents, text files, archives, installers and
+  databases. It names what it left out. If the game needs one, add --include notes.txt (or a folder).
+- Never: private key and certificate files (.pem, .p12, .pfx, .p8, .jks, .keystore, .key), .env files,
+  anything whose name starts with a dot, node_modules, source maps, logs and lock files.
+- It prints the list of files before it sends any. Read the list, and stop if something private is in it.
+- It looks for common kinds of secret keys and stops if it finds one; it cannot know them all.
+- Up to 1000 files and 100 MB.
+
+What it keeps on this computer
+- A key that can only publish to your user's Mirg account and change what was published from a
+  terminal, in ~/.config/mirg/publish.json (Windows: %APPDATA%\mirg\publish.json). It is never printed.
+  It ends after 90 days, and "--logout" removes it.
+- The link, the game's title and the project's folder, in .mirg/publish.json in the project.
+
+After that
+- Mirg checks each upload automatically. Some wait for a person at Mirg to look at them, and it says so.
+- A game can go in the Mirg iPhone app once it passes our phone check.

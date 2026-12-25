@@ -1,0 +1,15 @@
+{
+  "name": "mirg",
+  "description": "Put web games and apps you built on Mirg (mirg.ai): free to play, no ads.",
+  "owner": {
+    "name": "Mirg",
+    "url": "https://mirg.ai"
+  },
+  "plugins": [
+    {
+      "name": "mirg",
+      "source": "./claude-plugin",
+      "description": "Publish the web game or app in this project to Mirg and get a link anyone can open."
+    }
+  ]
+}

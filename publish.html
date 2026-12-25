@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The preview frame runs what the visitor dropped, walled off from this page. It may not send itself to another website. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src blob:" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Publish your web game or app for free · Mirg</title>
+    <meta name="description" content="You built it. Now get it played. Drop a folder, a .zip or one HTML file and get a link anyone can open. Free, no ads, and AI-built is welcome." />
+    <meta property="og:title" content="You built it. Now get it played." />
+    <meta property="og:description" content="Drop a folder, a .zip or one HTML file and get a link anyone can open. Free, no ads, and AI-built is welcome." />
+    <meta property="og:image" content="https://mirg.ai/assets/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Mirg: a chat on the left where a game is described, and the finished game running on the right" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://mirg.ai/publish" />
+    <meta property="og:site_name" content="Mirg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0e0f14" />
+    <link rel="canonical" href="https://mirg.ai/publish" />
+    <link rel="icon" href="assets/icon.png?v=2" />
+    <!-- The same questions and answers as at the bottom of the page: change both together (e2e/publish-web.spec.ts checks). -->
+    <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Who owns what I publish?", "acceptedAnswer": {"@type": "Answer", "text": "You do. Publishing lets Mirg host it, let people play it, and show its name and picture, for as long as you share it. You can publish it anywhere else too. The full wording is in the terms."}}, {"@type": "Question", "name": "Does it cost anything?", "acceptedAnswer": {"@type": "Answer", "text": "No. Publishing is free, playing is free, and there are no ads. Mirg sells plans for building with its AI, and you do not need one to publish."}}, {"@type": "Question", "name": "What about a game with a server?", "acceptedAnswer": {"@type": "Answer", "text": "Mirg hosts what runs in the browser: HTML, JavaScript, pictures and sounds. It does not run your server or database. A game can still talk to a server you host somewhere else, at an https address. Something published as an app cannot contact other websites."}}, {"@type": "Question", "name": "What are the limits?", "acceptedAnswer": {"@type": "Answer", "text": "Up to 100 MB and 1,000 files each. A free account keeps 3 creations live at a time, and a paid plan 50. Updating one keeps its link and does not count again."}}, {"@type": "Question", "name": "Can I change it or take it down?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, any time. Publish again and pick the one to update, and the link stays the same. To take one down, sign in on this page, find it under Your creations and press Take down."}}, {"@type": "Question", "name": "Does anyone check it first?", "acceptedAnswer": {"@type": "Answer", "text": "An automatic check looks at each version. Most open right away. If it is not sure, for example when something asks for passwords or card details or is about crypto, a person at Mirg looks before the link opens."}}]}</script>
+    <link rel="stylesheet" href="styles.css?v=49" />
+    <link rel="stylesheet" href="publish.css?v=1" />
+  </head>
+  <body class="pub">
+    <header class="site">
+      <div class="wrap">
+        <a class="logo" href="/"><img src="assets/icon.png?v=2" alt="" />Mirg</a>
+        <nav>
+          <a href="/">Explore</a>
+          <a id="pub-stats-link" href="/stats" hidden>Your stats</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <!-- "Allow this terminal to publish?" (/publish?link=ABCD-2345). Shown on its own, without the rest of the page. -->
+      <section class="pub-link" id="pub-link" aria-labelledby="pub-link-title" hidden>
+        <div class="wrap">
+          <div class="pub-card pub-link-card">
+            <div id="pub-link-ask">
+              <h1 id="pub-link-title" tabindex="-1">Allow this terminal to publish?</h1>
+              <p class="pub-link-code" id="pub-link-code" aria-label="The code"></p>
+              <p class="pub-link-from" id="pub-link-from" hidden></p>
+              <p class="pub-link-far" id="pub-link-far" role="alert" hidden>This request came from a different internet connection than yours.</p>
+              <ul class="pub-can">
+                <li class="yes">It can publish new games and apps on your account, and replace or hide ones published from a terminal.</li>
+                <li class="no">It can't touch your other games, and it can't spend your tokens.</li>
+                <li class="end">It ends after 90 days, or when you press Remove terminal access on mirg.ai/publish.</li>
+              </ul>
+              <p class="pub-link-warn"><strong>Only allow this if you just asked for it yourself, on your own computer.</strong> The code above must be in your own terminal right now. Did someone send you this link? Press Cancel.</p>
+              <p class="fine" id="pub-link-who" hidden></p>
+              <p class="pub-error" id="pub-link-error" role="alert" hidden></p>
+              <div class="pub-actions">
+                <button class="btn" type="button" id="pub-link-cancel">Cancel</button>
+                <button class="btn primary" type="button" id="pub-link-allow">Allow</button>
+              </div>
+            </div>
+            <div id="pub-link-end" hidden>
+              <h1 id="pub-link-end-title" tabindex="-1"></h1>
+              <p id="pub-link-end-text"></p>
+              <a class="btn" href="/publish">Go to the publish page</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div id="pub-page">
+        <section class="hero pub-hero" id="pub-hero">
+          <div class="wrap">
+            <h1>You built it. Now get it played.</h1>
+            <p class="lead">Drop in a web game or app you already made and get a link anyone can open. Free, no ads, and AI-built is welcome.</p>
+          </div>
+        </section>
+
+        <section class="pub-tool" aria-label="Publish">
+          <div class="wrap">
+            <p class="pub-offline" id="pub-offline" role="status" hidden>You are offline. You can still check your files here. Publishing needs a connection.</p>
+
+            <!-- What is wrong with what was dropped, and how to fix it. -->
+            <div class="pub-card pub-problem" id="pub-problem" role="alert" hidden>
+              <h2 id="pub-problem-title" tabindex="-1"></h2>
+              <div id="pub-problem-body"></div>
+            </div>
+
+            <!-- 1. Drop it in -->
+            <div class="pub-start" id="pub-start">
+              <div class="pub-drop" id="pub-drop">
+                <div class="pub-drop-idle" id="pub-drop-idle">
+                  <svg class="pub-drop-icon" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" /><path d="M4 14v3.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V14" /></svg>
+                  <h2 id="pub-drop-title">Drop your game here</h2>
+                  <p class="pub-drop-sub" id="pub-drop-sub">A folder, a .zip or one .html file</p>
+                  <div class="pub-drop-buttons">
+                    <button type="button" class="btn primary" id="pub-pick-folder">Choose a folder</button>
+                    <button type="button" class="btn" id="pub-pick-file">Choose a .zip or .html</button>
+                  </div>
+                  <p class="fine pub-drop-note">It is checked on your own device first. Nothing is uploaded until you press Publish.</p>
+                </div>
+                <div class="pub-drop-busy" id="pub-drop-busy" role="status" hidden>
+                  <span class="pub-spinner" aria-hidden="true"></span>
+                  <p id="pub-drop-busy-text">Checking your files…</p>
+                </div>
+                <input type="file" id="pub-folder-input" webkitdirectory multiple hidden tabindex="-1" aria-hidden="true" />
+                <input type="file" id="pub-file-input" multiple accept=".zip,.html,.htm,application/zip,text/html" hidden tabindex="-1" aria-hidden="true" />
+              </div>
+
+              <div class="pub-agent">
+                <h2>Or let your coding agent do it</h2>
+                <p>Paste this into Claude Code, Cursor or Codex, in your project:</p>
+                <div class="pub-agent-box">
+                  <code id="pub-agent-text"></code>
+                  <button type="button" class="btn small" id="pub-agent-copy">Copy</button>
+                </div>
+                <p class="fine">It checks the same things this page does, and never sees your password.</p>
+                <p class="fine">In Claude Code you can also run <code>/plugin marketplace add cryptomirg/mirg-site</code>, then <code>/plugin install mirg@mirg</code>.</p>
+              </div>
+            </div>
+
+            <p class="pub-send" id="pub-send" hidden>
+              <span>Is your game on your computer? Send yourself this page.</span>
+              <button type="button" class="btn small" id="pub-send-go">Send the link</button>
+            </p>
+
+            <!-- 2. What was found, and the details -->
+            <form class="pub-work" id="pub-work" novalidate hidden>
+              <div class="pub-found">
+                <div class="pub-preview" id="pub-preview" hidden>
+                  <div class="pub-preview-frame" id="pub-preview-frame"></div>
+                  <div class="pub-preview-bar">
+                    <span class="fine" id="pub-preview-note" role="status">A preview, running on your device.</span>
+                    <button type="button" class="btn small" id="pub-preview-again">Restart</button>
+                  </div>
+                </div>
+                <div class="pub-card pub-facts">
+                  <div class="pub-facts-head">
+                    <h2 id="pub-found-title" tabindex="-1">Ready to publish</h2>
+                    <button type="button" class="linklike" id="pub-over">Start over</button>
+                  </div>
+                  <details class="pub-files" id="pub-files">
+                    <summary><span id="pub-files-count"></span></summary>
+                    <ul id="pub-files-list" aria-label="What will be uploaded"></ul>
+                  </details>
+                  <p id="pub-facts-line"></p>
+                  <p class="fine" id="pub-facts-left" hidden></p>
+                  <div class="pub-out" id="pub-out" role="group" aria-labelledby="pub-out-why" hidden>
+                    <p id="pub-out-why"></p>
+                    <ul id="pub-out-list"></ul>
+                    <p class="pub-error" id="pub-out-error" role="alert" hidden></p>
+                    <p class="fine" id="pub-out-how"></p>
+                  </div>
+                  <ul class="pub-warnings" id="pub-warnings" aria-label="Things to know" hidden></ul>
+                </div>
+              </div>
+
+              <div class="pub-card pub-details">
+                <label class="pub-field" id="pub-update-row" hidden>
+                  <span class="pub-label">Publish as</span>
+                  <select id="pub-update" aria-describedby="pub-update-note"></select>
+                  <span class="fine" id="pub-update-note" hidden></span>
+                </label>
+
+                <label class="pub-field">
+                  <span class="pub-label">Name</span>
+                  <input type="text" id="pub-name" maxlength="80" autocomplete="off" aria-describedby="pub-name-error" />
+                  <span class="pub-error" id="pub-name-error" role="alert" hidden>Give it a name first.</span>
+                </label>
+
+                <fieldset class="pub-field pub-kind">
+                  <legend class="pub-label">It is</legend>
+                  <div class="pub-seg">
+                    <label><input type="radio" name="pub-kind" value="game" checked /><span>A game</span></label>
+                    <label><input type="radio" name="pub-kind" value="app" /><span>An app</span></label>
+                  </div>
+                  <p class="fine" id="pub-kind-note" role="status" hidden></p>
+                </fieldset>
+
+                <label class="pub-field">
+                  <span class="pub-label">Description <span class="fine">optional, Mirg writes one if you leave it empty</span></span>
+                  <textarea id="pub-description" rows="3" maxlength="300"></textarea>
+                </label>
+
+                <div class="pub-field">
+                  <label class="pub-label" for="pub-tag-input">Tags <span class="fine">up to 5, so people can find it</span></label>
+                  <div class="pub-tags" id="pub-tags">
+                    <span id="pub-tag-list"></span>
+                    <input type="text" id="pub-tag-input" maxlength="24" placeholder="Add a tag, then Enter" autocomplete="off" autocapitalize="none" />
+                  </div>
+                </div>
+
+                <div class="pub-field pub-pic">
+                  <span class="pub-label" id="pub-pic-label">Picture</span>
+                  <div class="pub-pic-row">
+                    <img id="pub-picture" alt="The picture it will have on Mirg" width="160" height="90" />
+                    <div class="pub-pic-side">
+                      <div class="pub-pic-buttons">
+                        <button type="button" class="btn small" id="pub-pic-pick">Choose a picture</button>
+                        <button type="button" class="btn small" id="pub-pic-shot" hidden>Use the preview</button>
+                      </div>
+                      <p class="fine" id="pub-pic-note" role="status"></p>
+                    </div>
+                  </div>
+                  <input type="file" id="pub-pic-input" accept="image/png,image/jpeg,image/webp" hidden tabindex="-1" aria-hidden="true" />
+                </div>
+
+                <div class="pub-checks">
+                  <label class="pub-check"><input type="checkbox" id="pub-listed" checked /><span>Show it on mirg.ai <span class="fine">where anyone can find it</span></span></label>
+                  <label class="pub-check" id="pub-phone-row"><input type="checkbox" id="pub-phone" checked /><span>Show it in the Mirg iPhone app <span class="fine">if it passes Mirg's phone check</span></span></label>
+                  <label class="pub-check"><input type="checkbox" id="pub-remix" aria-describedby="pub-remix-about" /><span>Let others remix this <span class="fine" id="pub-remix-about"></span></span></label>
+                </div>
+
+                <div class="pub-go">
+                  <p class="fine" id="pub-confirm">By publishing you confirm that this is yours to share, as the <a href="/terms#sharing" target="_blank" rel="noopener">terms</a> ask. Anyone who can open it can also read its code.</p>
+                  <p class="pub-error" id="pub-error" role="alert" hidden></p>
+                  <div class="pub-limit" id="pub-limit" hidden></div>
+                  <button type="submit" class="btn primary pub-publish" id="pub-publish">Publish</button>
+                  <div class="pub-progress" id="pub-progress" hidden>
+                    <div class="pub-bar" id="pub-bar" role="progressbar" aria-label="Uploading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+                    <div class="pub-progress-row">
+                      <span id="pub-progress-text" role="status"></span>
+                      <button type="button" class="linklike" id="pub-cancel">Cancel</button>
+                    </div>
+                  </div>
+                  <p class="fine pub-who" id="pub-who" hidden></p>
+                </div>
+              </div>
+            </form>
+
+            <!-- 3. Published -->
+            <div class="pub-card pub-done" id="pub-done" hidden>
+              <h2 id="pub-done-title" tabindex="-1"></h2>
+              <div class="pub-done-link">
+                <input type="text" id="pub-url" readonly aria-label="The link" />
+                <button type="button" class="btn primary" id="pub-copy">Copy</button>
+                <a class="btn" id="pub-open" target="_blank" rel="noopener">Open</a>
+                <button type="button" class="btn" id="pub-share">Share</button>
+              </div>
+              <p class="pub-share-row" id="pub-share-row" hidden>
+                <a id="pub-share-reddit" target="_blank" rel="noopener">Reddit</a>
+                <a id="pub-share-x" target="_blank" rel="noopener">X</a>
+                <a id="pub-share-mail">Email</a>
+              </p>
+              <h3>What happens next</h3>
+              <ol class="pub-next">
+                <li id="pub-next-status" role="status"></li>
+                <li id="pub-next-phone"></li>
+                <li id="pub-next-tokens"></li>
+              </ol>
+              <p class="fine" id="pub-handle" hidden></p>
+              <div class="pub-done-actions">
+                <button type="button" class="btn" id="pub-another">Publish another</button>
+                <a class="btn" href="/stats">See your stats</a>
+              </div>
+              <div id="pub-plan" class="pub-plan" hidden></div>
+            </div>
+
+            <!-- What this maker published before -->
+            <section class="pub-mine" id="pub-mine" aria-labelledby="pub-mine-title" hidden>
+              <h2 id="pub-mine-title">Your creations</h2>
+              <ul id="pub-mine-list"></ul>
+              <p class="pub-error" id="pub-mine-error" role="alert" hidden></p>
+              <p class="fine pub-mine-keys" id="pub-mine-keys" hidden>
+                <button type="button" class="linklike" id="pub-revoke">Remove terminal access</button>
+                <span id="pub-revoke-said" role="status"></span>
+              </p>
+            </section>
+          </div>
+        </section>
+
+        <section class="pub-how" aria-labelledby="pub-how-title">
+          <div class="wrap">
+            <h2 id="pub-how-title">How it works</h2>
+            <ol class="pub-steps">
+              <li><h3>Drop it in</h3><p>This page looks through your files on your own device, tells you what it found, and says how to fix anything that would not work.</p></li>
+              <li><h3>Name it</h3><p>Add a name and a picture, then press Publish. You sign in with a code sent to your email, or with Google.</p></li>
+              <li><h3>Send the link</h3><p>Anyone can open it in a browser. It also goes in the free gallery on mirg.ai, unless you keep it to people with the link.</p></li>
+            </ol>
+          </div>
+        </section>
+
+        <section class="alt" aria-labelledby="pub-ai-title">
+          <div class="wrap pub-two">
+            <div>
+              <h2 id="pub-ai-title">AI-built is welcome</h2>
+              <p>Claude Code, Cursor, Codex, or every line by hand: if it runs in a browser, it belongs here. Mirg is a home for games and apps people make with AI, so yours will be in good company.</p>
+              <p>When other people play yours, you earn Mirg tokens, which pay for building with Mirg's AI: 12.5K at 10 plays, 12.5K at 25, 25K at 50 and 50K at 100, for each game. That is up to 125K every 30 days, and each lasts 30 days.</p>
+            </div>
+            <div>
+              <h2>What players get</h2>
+              <ul class="pub-get">
+                <li>Free to play, with no ads</li>
+                <li>A link that opens on any phone or computer, with no account and nothing to install</li>
+                <li>A page with your name on it, where they can leave comments</li>
+                <li>The Mirg iPhone app: a game can go in it once it passes our phone check</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="pub-faq-title">
+          <div class="wrap">
+            <div class="faq narrow" id="pub-faq">
+              <h2 id="pub-faq-title">Questions</h2>
+              <h3>Who owns what I publish?</h3>
+              <p>You do. Publishing lets Mirg host it, let people play it, and show its name and picture, for as long as you share it. You can publish it anywhere else too. The full wording is in the <a href="/terms#sharing">terms</a>.</p>
+              <h3>Does it cost anything?</h3>
+              <p>No. Publishing is free, playing is free, and there are no ads. Mirg sells plans for building with its AI, and you do not need one to publish.</p>
+              <h3>What about a game with a server?</h3>
+              <p>Mirg hosts what runs in the browser: HTML, JavaScript, pictures and sounds. It does not run your server or database. A game can still talk to a server you host somewhere else, at an https address. Something published as an app cannot contact other websites.</p>
+              <h3>What are the limits?</h3>
+              <p>Up to 100 MB and 1,000 files each. A free account keeps 3 creations live at a time, and a paid plan 50. Updating one keeps its link and does not count again.</p>
+              <h3>Can I change it or take it down?</h3>
+              <p>Yes, any time. Publish again and pick the one to update, and the link stays the same. To take one down, sign in on this page, find it under Your creations and press Take down.</p>
+              <h3>Does anyone check it first?</h3>
+              <p>An automatic check looks at each version. Most open right away. If it is not sure, for example when something asks for passwords or card details or is about crypto, a person at Mirg looks before the link opens.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="pub-last">
+          <div class="wrap center">
+            <a class="btn primary" href="#pub-drop" id="pub-to-top">Publish yours</a>
+            <p class="fine">Nothing built yet? <a href="/create">Make something with Mirg</a>.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Sign in: the same Mirg account, session and Google window as /create (create.js signIn). -->
+    <dialog id="pub-signin" class="pub-dialog" aria-labelledby="pub-signin-title">
+      <form method="dialog" id="pub-signin-form" novalidate>
+        <h2 id="pub-signin-title">Sign in to publish</h2>
+        <p class="fine" id="pub-signin-note"></p>
+        <div class="pub-google" id="pub-google-row">
+          <button type="button" class="btn" id="pub-google">
+            <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+            Continue with Google
+          </button>
+          <p class="fine">or use your email</p>
+        </div>
+        <label class="pub-field" id="pub-email-row"><span class="pub-label">Email</span><input type="email" id="pub-email" autocomplete="email" inputmode="email" /></label>
+        <label class="pub-field" id="pub-code-row" hidden><span class="pub-label">Code from the email</span><input type="text" id="pub-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" /></label>
+        <p class="fine" id="pub-code-help" hidden>
+          Not there after a minute? Check spam. School and work email often holds back mail from outside, so a personal address usually works better.
+          <span class="pub-code-links"><button type="button" class="linklike" id="pub-resend">Send a new code</button><button type="button" class="linklike" id="pub-other-email">Use a different email</button></span>
+        </p>
+        <p class="pub-error" id="pub-signin-error" role="alert" hidden></p>
+        <div class="pub-actions">
+          <button class="btn" type="button" id="pub-signin-cancel">Cancel</button>
+          <button class="btn primary" type="submit" id="pub-signin-go">Email me a code</button>
+        </div>
+        <p class="fine">By signing in you agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy policy</a>.</p>
+      </form>
+    </dialog>
+
+    <!-- A yes or no before something is taken down or a terminal loses its access. -->
+    <dialog id="pub-sure" class="pub-dialog" aria-labelledby="pub-sure-title">
+      <form method="dialog">
+        <h2 id="pub-sure-title"></h2>
+        <p id="pub-sure-text"></p>
+        <div class="pub-actions">
+          <button class="btn" value="no">Cancel</button>
+          <button class="btn pub-danger" value="yes" id="pub-sure-yes"></button>
+        </div>
+      </form>
+    </dialog>
+
+    <footer class="site">
+      <div class="wrap">
+        <span>© 2026 Mirg</span>
+        <a href="/pricing">Pricing</a>
+        <a href="/terms">Terms</a>
+        <a href="/privacy">Privacy</a>
+        <a href="mailto:support@mirg.ai">support@mirg.ai</a>
+      </div>
+    </footer>
+    <!-- How it was before site.js ran, so publish.js can tell whether site.js already counted this visit. -->
+    <script>
+      try {
+        window.mirgBefore = { visit: sessionStorage.getItem('mirg-visit'), source: localStorage.getItem('mirg-source') }
+      } catch (e) {}
+    </script>
+    <script src="site.js?v=37"></script>
+    <script type="module" src="publish.js?v=1"></script>
+  </body>
+</html>

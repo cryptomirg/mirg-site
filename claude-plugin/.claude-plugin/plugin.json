@@ -1,0 +1,13 @@
+{
+  "name": "mirg",
+  "displayName": "Mirg",
+  "version": "1.0.0",
+  "description": "Publish the web game or app in this project to Mirg (mirg.ai) and get a link anyone can open. Free to play, no ads.",
+  "author": {
+    "name": "Mirg",
+    "url": "https://mirg.ai"
+  },
+  "homepage": "https://mirg.ai/publish",
+  "repository": "https://github.com/cryptomirg/mirg-site",
+  "keywords": ["games", "publish", "share", "web"]
+}

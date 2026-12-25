@@ -123,6 +123,17 @@ function keep(data, email) {
 // PKCE keeps the code useless to anyone but the page that started the sign-in.
 const OAUTH_KEY = 'mirg-web-google'
 const OAUTH_ERROR_KEY = 'mirg-web-google-error'
+/** The browsers inside other apps (Instagram, Facebook, Reddit…): Google refuses to sign anyone in there, so only the email code is offered. */
+function insideAnotherApp() {
+  const ua = navigator.userAgent
+  return /Reddit|Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|Snapchat|Twitter|LinkedInApp|Pinterest|; wv\)/i.test(ua) || (/iPhone|iPad|iPod/.test(ua) && !/Safari\//.test(ua) && !navigator.standalone)
+}
+/** What to come back to when Google takes the whole tab: the game being remixed and the idea, or the words typed on the start page. */
+function comeBackTo() {
+  if (/^\?(remix|idea)=/.test(location.search)) return location.search
+  const typed = $('start').hidden ? '' : $('start-text').value.trim()
+  return typed ? '?idea=' + encodeURIComponent(typed.slice(0, 4000)) : ''
+}
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
 async function googleSignIn() {
@@ -130,7 +141,7 @@ async function googleSignIn() {
   const popup = window.open('about:blank', 'mirg-google', 'width=520,height=680')
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)))
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(verifier))))
-  store.set(OAUTH_KEY, JSON.stringify({ verifier, at: Date.now() }))
+  store.set(OAUTH_KEY, JSON.stringify({ verifier, at: Date.now(), back: popup ? '' : comeBackTo() }))
   store.set(OAUTH_ERROR_KEY, null)
   const url = SUPABASE + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(location.origin + '/create?signin=google') + '&code_challenge=' + challenge + '&code_challenge_method=s256'
   if (!popup) {
@@ -171,7 +182,8 @@ async function finishGoogleSignIn() {
     pending = JSON.parse(store.get(OAUTH_KEY) || 'null')
   } catch (e) {}
   store.set(OAUTH_KEY, null)
-  history.replaceState(null, '', '/create')
+  const back = pending && /^\?(remix|idea)=/.test(pending.back) ? pending.back : ''
+  history.replaceState(null, '', '/create' + back)
   let error = q.get('error_description') || h.get('error_description') || q.get('error') || h.get('error')
   const code = q.get('code')
   if (!error && code && pending) {
@@ -691,7 +703,7 @@ function signIn() {
     $('email-row').hidden = false
     $('code-row').hidden = true
     $('signin-help').hidden = true
-    $('signin-google-row').hidden = false
+    $('signin-google-row').hidden = insideAnotherApp()
     $('signin-code').required = false
     $('signin-go').textContent = 'Email me a code'
     $('signin-note').textContent = window.mirgPaywall ? 'Building starts at $5. Same account as the Mirg app.' : 'Free to try. Same account as the Mirg app.'
@@ -7473,7 +7485,8 @@ $('share-form').onsubmit = async (e) => {
     // Remixing: the switch, sent on a first share and, on an update, once Mirg's server has said what
     // it is (left out, the server keeps it). The web shares code, never a build. A copy says which
     // remix it came from, every time, so the credit to the original maker stays.
-    const remixOpts = { source: 'code' }
+    // via: where it was shared from, kept with a first share (docs/publish-api.md).
+    const remixOpts = { source: 'code', via: 'builder' }
     if (!p.share || remixKnown) remixOpts.remix = $('share-remix').checked
     if (p.remix && p.remix.copy) remixOpts.remixCopy = p.remix.copy
     const remixWas = p.share ? p.share.remix : undefined
@@ -7550,6 +7563,8 @@ const SECRET_PATTERNS = [
   { name: 'Replicate', source: 'r8_[A-Za-z0-9]{30,}' },
   { name: 'Groq', source: 'gsk_[A-Za-z0-9]{40,}' },
   { name: 'SendGrid', source: 'SG\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{30,}' },
+  { name: 'Supabase', source: 'sb_secret_[A-Za-z0-9_-]{20,}' },
+  { name: 'Supabase service_role', source: 'eyJ[A-Za-z0-9_-]{10,200}\\.[A-Za-z0-9_-]{0,500}(?:c2VydmljZV9yb2xl|NlcnZpY2Vfcm9sZ|zZXJ2aWNlX3JvbG)' },
   { name: 'Discord webhook', source: 'discord(?:app)?\\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]{20,}' },
   { name: 'Private key', source: '-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY' }
 ]
@@ -7727,6 +7742,8 @@ async function remixDownload(start, progress) {
  * running and a welcome in the chat. Too big for the web, it offers the desktop app and makes nothing.
  */
 async function remixFromLink(slug) {
+  // "Make it harder", tapped on the play page: waits in the copy's message box, for the maker to send.
+  const wish = (new URLSearchParams(location.search).get('idea') || '').slice(0, 300)
   const leave = () => {
     if (new URLSearchParams(location.search).has('remix')) history.replaceState(null, '', '/create' + location.hash)
   }
@@ -7839,6 +7856,7 @@ async function remixFromLink(slug) {
   box.close()
   history.replaceState(null, '', '/create#g=' + p.id)
   openProject(p)
+  if (wish && !$('input').value) $('input').value = wish
 }
 
 /** On the start page: "2 remix requests", when people asked to remix this account's games (answered on mirg.ai/stats). */
@@ -7900,7 +7918,8 @@ if (!(await finishGoogleSignIn())) {
 }
 // Arriving from "Make a game" with an idea already typed: /create?idea=...
 const idea = new URLSearchParams(location.search).get('idea')
-if (idea && !location.hash) $('start-text').value = idea.slice(0, 200000)
+// (With ?remix= it is a change to that copy, which remixFromLink puts in its message box.)
+if (idea && !location.hash && !new URLSearchParams(location.search).get('remix')) $('start-text').value = idea.slice(0, 200000)
 
 // Testing hooks, for checking the game frame and chat without a model.
 window.__mirgCreate = {

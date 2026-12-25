@@ -124,15 +124,19 @@
       }, 30000)
     }
   }
-  // Below the game, "Play next", with each game's picture.
+  // Below the game, "Play next", with each game's picture (on a phone, only games that work on phones).
   function suggest() {
-    if (window.mirgRecs) window.mirgRecs.show({ box: document.getElementById('play-next'), list: document.getElementById('play-next-list'), current: name, count: 4 })
+    if (!window.mirgRecs) return
+    window.mirgRecs.show({ box: document.getElementById('play-next'), list: document.getElementById('play-next-list'), current: name, count: 4 }).then(function (some) {
+      document.getElementById('play-card-next').hidden = !some
+    })
   }
   // Under the game: what the creator wrote about it, and its tags, each a link to more games like it.
   function about(info) {
     if (!info) return
     var desc = String(info.description || '').trim()
     var tags = Array.isArray(info.tags) ? info.tags : []
+    pause.tags(tags)
     if (desc) {
       var p = document.getElementById('play-desc')
       p.textContent = desc
@@ -157,7 +161,29 @@
     }
     document.getElementById('play-about').hidden = !desc && !tags.length
   }
-  // Who made it, if they picked a creator name: "Made with Mirg by @name", linking to their page.
+  // Who made it, if they picked a creator name: "Made with Mirg by @name", linking to their page. What
+  // was published from elsewhere (mirg.ai/publish, or a terminal) was not made with Mirg, so nothing on
+  // this page says it was: "By @name", or no line without a name. Drawn again as either becomes known.
+  // mirg.ai's worker writes that into the page already, so what the page says first counts as well.
+  var MADE_HERE = /^\s*Made with Mirg/
+  var elsewhere = !MADE_HERE.test(document.getElementById('play-sub').textContent)
+  var maker = ''
+  function byline() {
+    var sub = document.getElementById('play-sub')
+    if (maker) {
+      sub.textContent = elsewhere ? 'By ' : 'Made with Mirg by '
+      var a = document.createElement('a')
+      a.href = '/u/' + maker
+      a.textContent = '@' + maker
+      sub.appendChild(a)
+    } else if (elsewhere && MADE_HERE.test(sub.textContent)) sub.textContent = ''
+    sub.hidden = !sub.textContent.trim()
+    if (elsewhere) document.getElementById('play-made').hidden = true
+  }
+  /** The end of the tab's title. */
+  function onMirg() {
+    return elsewhere ? ' · Mirg' : ' · Made with Mirg'
+  }
   function credit() {
     var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
     fetch('https://dlnmbeqdtpyjkprkxfvt.supabase.co/rest/v1/rpc/game_credit', {
@@ -172,12 +198,8 @@
         var who = rows && rows[0]
         about(who)
         if (!who || !/^[a-z0-9_]{2,20}$/.test(who.handle)) return
-        var sub = document.getElementById('play-sub')
-        sub.textContent = 'Made with Mirg by '
-        var a = document.createElement('a')
-        a.href = '/u/' + who.handle
-        a.textContent = '@' + who.handle
-        sub.appendChild(a)
+        maker = who.handle
+        byline()
       })
       .catch(function () {})
   }
@@ -261,23 +283,25 @@
 
   // What the page shows once it knows what the game is: the game (or app), and its buttons.
   function show(info) {
-    var t = String(info.title || 'A game made with Mirg').slice(0, 80)
+    if (info.elsewhere === true) elsewhere = true
+    byline()
+    var t = String(info.title || (elsewhere ? 'A game on Mirg' : 'A game made with Mirg')).slice(0, 80)
     title.textContent = t
     // A game listed on mirg.ai keeps the title its worker gave it for search engines (site-worker).
-    if (!document.querySelector('link[rel="canonical"]')) document.title = t + ' · Made with Mirg'
+    if (!document.querySelector('link[rel="canonical"]')) document.title = t + onMirg()
     afterGame(function () {
       translated().then(function (tr) {
         if (!tr || !tr.title) return
         words.put(title, t, tr.title)
         wordsToggle()
         var tab = function () {
-          document.title = title.textContent + ' · Made with Mirg'
+          document.title = title.textContent + onMirg()
         }
         tab()
         document.addEventListener('mirg-words', tab)
       })
     })
-    appNudge.game = info.kind !== 'app' || info.shown === 'game'
+    if (info.kind !== 'app' || info.shown === 'game') pause.game()
     if (info.kind === 'app' && window.MirgAppHost) return startApp(info, t)
     // Phones and tablets: iPhone Safari does not pass taps to a game embedded from play.mirg.ai
     // (tested Nov 2026: every way of embedding it), so the game opens on its own page instead,
@@ -288,7 +312,8 @@
       if (embedded) play.open(base + joinQuery, picture())
       else play.launcher(base + joinQuery, t, picture())
     }
-    if (!embedded) launched()
+    if (embedded) pause.watch(PLAY_HOST)
+    else launched()
     shareButton(t)
     inviteButton(t)
     favButton(t, info.kind)
@@ -332,6 +357,7 @@
       // The frame may show this app's own address and nothing else (not even another share on Mirg).
       // (mirg.ai's worker has narrowed it to the same address already, when it knew the app.)
       MirgAppHost.onlyFrames([origin])
+      pause.watch(origin)
       play.open(origin + '/' + name + '/' + joinQuery + appHash)
     })
     shareButton(t)
@@ -341,6 +367,7 @@
     idle(countPlay)
     afterGame(function () {
       remix(t, info.shown === 'game' ? 'game' : 'app')
+      if (info.shown === 'game') suggest()
       credit()
       comments()
     })
@@ -534,10 +561,10 @@
   // and its own requests say MirgGames in the user agent).
   // "Played a while": back on this page a minute or more after opening a game on its own page (how
   // phones play), or closing a game that filled the screen (the ×) after a minute or more. Shown at
-  // most once a day; "Not now" or "Get the app" keeps it away for 30 days.
+  // most once a day; "Not now" or "Get the app" keeps it away for 30 days. One thing is asked at a time:
+  // when the card under the game (pause, below) shows, this one waits for the next time.
   var appNudge = (function () {
     var APP_STORE = 'https://apps.apple.com/us/app/mirg/id6830929948'
-    var PLAYED = 60 * 1000
     var DAY = 24 * 60 * 60 * 1000
     var ua = navigator.userAgent || ''
     var iphone = /\b(iPhone|iPod)\b/.test(ua) && !/MirgGames|MirgApp/.test(ua)
@@ -653,28 +680,354 @@
         document.body.appendChild(card)
       })
     }
-    // Back from a game opened on its own page: the browser's back button brings this page back
-    // (from its memory, or loaded again), with the time the game was opened kept for this tab.
+    return { show: show }
+  })()
+
+  // ---------- a pause in the game ----------
+  // The moment to offer more: make your own version, dare a friend to beat your score, play the next
+  // one. A small card says so, in the page and never over the game, and "Play next" moves up under it.
+  // A pause is:
+  //   - a run ending: MirgScores (play-worker/worker.js) tells this page the score, and a game may say
+  //     so itself: parent.postMessage({ mirgGame: 'over', score: 1240 }, 'https://mirg.ai');
+  //   - on a computer, leaving the game (the mouse, a click on the page, or full screen closed) after a
+  //     minute of play;
+  //   - on a phone, coming back from the game's own page, or closing one that filled the screen.
+  // The card shows once per game per visit, and not for a day after it is closed.
+  // Everything a game says is untrusted: only the game's own window at its own address is heard, and
+  // only a number is taken from it.
+  var pause = (function () {
+    var LEFT_KEY = 'mirg-play-left'
+    var OFF_KEY = 'mirg-play-card-off'
+    var MINUTE = 60 * 1000
+    var DAY = 24 * 60 * MINUTE
+    /** Phones: back sooner than this, with no score, is a look rather than a play. */
+    var PLAYED = 30 * 1000
+    var card = document.getElementById('play-card')
+    var own = document.getElementById('play-card-own')
+    var ideas = document.getElementById('play-card-ideas').children
+    // Each idea: what to change in a copy of this game; or, where it can't be copied, a new game of the
+    // player's own (never this one's name or story), which waits in the message box to be finished.
+    var IDEAS = [
+      ['Make it harder', 'A harder game', 'that gets harder the longer you last.'],
+      ['Change the hero', 'My own hero', 'where the hero is '],
+      ['Add a second level', 'Two levels', 'with two levels, and the second one is trickier.']
+    ]
+    /** Types of game an idea may name: a game's tags are its maker's words, so only these are used. */
+    var TYPES = /^(action|adventure|arcade|card|horror|party|platformer|puzzle|racing|shooter|sports|strategy|survival|trivia|word)$/
+    var isGame = false
+    /** Once this page knows it is a game (it may have to ask first). */
+    var game
+    var isKnown = new Promise(function (resolve) { game = resolve })
+    var phone = matchMedia('(pointer: coarse)').matches
+    var best = null
+    var type = ''
+    /** What the Remix button offers: 'remix', 'own', 'ask', 'asked', '' or, not known yet, null. */
+    var can = null
+    var canKnown = []
+
+    /** A score to show and send: above zero, two decimals at most; anything else is null. */
+    function points(n) {
+      if (typeof n !== 'number' || !(n > 0 && n < 1e15)) return null
+      return Number(n.toFixed(2)) || null
+    }
+    function words(n) {
+      return n.toLocaleString(undefined, { maximumFractionDigits: 2 })
+    }
+    var asked = new URLSearchParams(location.search).get('beat') || ''
+    var friend = /^\d{1,15}(\.\d{1,2})?$/.test(asked) ? points(Number(asked)) : null
+
+    function visit(key, value) {
+      try {
+        if (value === undefined) return sessionStorage.getItem(key)
+        if (value === null) sessionStorage.removeItem(key)
+        else sessionStorage.setItem(key, value)
+      } catch (e) {}
+      return null
+    }
+
+    // How many saw the card, pressed "make your own", shared, or came to beat a friend's score: noted
+    // once per game per visit with the visit note site.js sends (functions/visit), as the page
+    // /play/<card|make|share|beat>/<game>, from the same visitor and the same way in.
+    function note(what) {
+      var key = 'mirg-noted-' + what + '-' + name
+      var visitor = keep('mirg-visitor')
+      if (!/(^|\.)mirg\.ai$/.test(location.hostname) || !visitor || visit(key)) return
+      visit(key, '1')
+      var from = null
+      try {
+        from = JSON.parse(keep('mirg-source') || 'null')
+      } catch (e) {}
+      if (!from || !(Date.now() - from.at < 30 * DAY)) from = { source: 'direct' }
+      var ua = navigator.userAgent
+      var platform = /Windows/.test(ua) ? 'windows' : /iPhone|iPad|Android/.test(ua) ? 'mobile' : /CrOS/.test(ua) ? 'chromeos' : /Mac/.test(ua) ? 'mac' : /Linux|X11/.test(ua) ? 'linux' : 'other'
+      var body = JSON.stringify({ visitor: visitor, kind: 'visit', source: from.source, campaign: from.campaign || null, clickId: from.clickId || null, page: '/play/' + what + '/' + name, platform: platform })
+      try {
+        navigator.sendBeacon(API + '/functions/v1/visit', new Blob([body], { type: 'text/plain' }))
+      } catch (e) {}
+    }
+
+    function heard(n) {
+      if (n === null || (best !== null && n <= best)) return
+      best = n
+      shareLabels()
+      fill()
+    }
+    // How it went, on the card: "You scored 1,240.", or against the friend who sent the link.
+    function result() {
+      if (best === null) return ''
+      if (!friend) return 'You scored ' + words(best) + '.'
+      if (best > friend) return 'You scored ' + words(best) + " and beat your friend's " + words(friend) + '!'
+      if (best === friend) return 'You and your friend both scored ' + words(best) + '.'
+      return 'You scored ' + words(best) + ". Your friend's " + words(friend) + ' still stands.'
+    }
+    function fill() {
+      var copy = can === 'remix' || can === 'own'
+      var line = document.getElementById('play-card-score')
+      line.textContent = result()
+      line.hidden = !line.textContent
+      document.getElementById('play-card-title').textContent = can === 'own' ? 'Make another version of it.' : copy ? 'Liked it? Make your own version.' : 'Liked it? Make your own.'
+      document.getElementById('play-card-text').textContent = copy ? 'Say what to change and Mirg builds it.' : 'Say what you want and Mirg builds it.'
+      own.href = copy ? '/create?remix=' + name : '/create'
+      IDEAS.forEach(function (idea, i) {
+        var wish = 'I want to make ' + (!type ? 'a' : /^[aeiou]/.test(type) ? 'an ' + type : 'a ' + type) + ' game ' + idea[2]
+        ideas[i].textContent = copy ? idea[0] : idea[1]
+        ideas[i].href = copy ? '/create?remix=' + name + '&idea=' + encodeURIComponent(idea[0]) : '/create?idea=' + encodeURIComponent(wish)
+      })
+    }
+
+    // Where things go. On a phone the card comes right under the game's picture. On a computer the game
+    // usually reaches the bottom of the window, so in a wide one the card goes beside the title, where
+    // it is in sight and moves nothing. "Play next" comes up too, whether or not the card shows: under
+    // the card on a phone, under the game's buttons on a computer.
+    var next = document.getElementById('play-next')
+    var head = document.querySelector('.play-head')
+    function arrange() {
+      if (next.classList.contains('moved')) return
+      var bar = document.querySelector('.play-bar')
+      if (phone) bar.parentNode.insertBefore(card, bar)
+      else bar.classList.add('moved')
+      card.parentNode.insertBefore(next, card.nextSibling)
+      next.classList.add('moved')
+      if (phone) {
+        box.classList.add('played')
+        // Beside the ideas, so the share button is in sight as well.
+        document.getElementById('play-card-ideas').appendChild(own)
+      } else if (matchMedia('(min-width: 1000px)').matches) {
+        // The title keeps its room, so the game stays where it is.
+        head.style.minHeight = head.offsetHeight + 'px'
+        head.querySelector('.wrap').appendChild(card)
+      }
+      var again = box.querySelector('.play-launch-button')
+      if (again) again.textContent = '▶ Play again'
+    }
+    /** Something of the page is over the card: the game filling the screen or the window. */
+    function covered() {
+      return Boolean(document.fullscreenElement || document.webkitFullscreenElement) || document.documentElement.classList.contains('play-filled')
+    }
+    var waiting = false
+    /** A pause: resolves to whether the card is there. Behind a full screen it waits for that to close. */
+    function now() {
+      if (!isGame) return Promise.resolve(false)
+      if (covered()) {
+        waiting = true
+        return Promise.resolve(false)
+      }
+      waiting = false
+      arrange()
+      if (!card.hidden) return Promise.resolve(true)
+      var off = Number(keep(OFF_KEY))
+      if (visit('mirg-play-card-' + name) || (off && Date.now() - off < DAY)) return Promise.resolve(false)
+      visit('mirg-play-card-' + name, '1')
+      // Whether the game can be remixed is usually known by now; if not, a moment for it.
+      return new Promise(function (resolve) {
+        if (can !== null) return resolve()
+        canKnown.push(resolve)
+        setTimeout(resolve, 1500)
+      }).then(function () {
+        fill()
+        card.hidden = false
+        if (head.contains(card)) head.classList.add('with-card')
+        document.getElementById('play-card-said').textContent = (result() + ' New on this page: make your own, send it to a friend, or play the next one.').trim()
+        // Counted when it is really seen: it may start outside a small window.
+        if (!window.IntersectionObserver) note('card')
+        else
+          new IntersectionObserver(function (seen, watcher) {
+            if (!seen[seen.length - 1].isIntersecting) return
+            watcher.disconnect()
+            note('card')
+          }, { threshold: 0.5 }).observe(card)
+        return true
+      })
+    }
+
+    document.getElementById('play-card-close').addEventListener('click', function () {
+      keep(OFF_KEY, String(Date.now()))
+      card.hidden = true
+      head.classList.remove('with-card')
+      document.getElementById('play-share').focus({ preventScroll: true })
+    })
+    card.addEventListener('click', function (e) {
+      if (e.target.closest('a')) note('make')
+    })
+    document.getElementById('play-card-next').addEventListener('click', function () {
+      next.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' })
+      var first = next.querySelector('a')
+      if (first) first.focus({ preventScroll: true })
+    })
+
+    // ---------- on a computer ----------
+    // Time counts as play while the game has the keyboard or the mouse is over it.
+    var opened = 0
+    var over = false
+    var since = 0
+    var played = 0
+    function clock() {
+      var on = document.visibilityState === 'visible' && (over || document.activeElement === frame || covered())
+      if (on && !since) since = Date.now()
+      if (!on && since) {
+        played += Date.now() - since
+        since = 0
+      }
+      return played + (since ? Date.now() - since : 0)
+    }
+    function left() {
+      if (clock() >= MINUTE) now()
+    }
+    // Out of the game for a moment and still moving: on the page, not an overshoot while playing.
+    var outAt = 0
+    function moved() {
+      if (Date.now() - outAt < 1500) return
+      document.removeEventListener('mousemove', moved)
+      left()
+    }
+    function watch(origin) {
+      afterGame(function () {
+        opened = Date.now()
+      })
+      window.addEventListener('message', function (e) {
+        var d = e.data
+        if (!isGame || e.source !== frame.contentWindow || e.origin !== origin || !d || d.mirgGame !== 'over') return
+        heard(points(d.score))
+        // The game's own ending first. A first run over in seconds is no time to ask: the next one is.
+        if (opened && Date.now() - opened >= 10000) setTimeout(now, 1200)
+      })
+      if (phone) return
+      frame.addEventListener('mouseenter', function () {
+        over = true
+        document.removeEventListener('mousemove', moved)
+        clock()
+      })
+      frame.addEventListener('mouseleave', function () {
+        over = false
+        outAt = Date.now()
+        clock()
+        document.addEventListener('mousemove', moved)
+      })
+      // The keyboard goes to the game (blur) and comes back to the page (focus).
+      window.addEventListener('blur', function () {
+        setTimeout(clock, 0)
+      })
+      window.addEventListener('focus', function () {
+        setTimeout(function () {
+          clock()
+          if (document.activeElement !== frame) left()
+        }, 0)
+      })
+      document.addEventListener('visibilitychange', clock)
+      ;['fullscreenchange', 'webkitfullscreenchange'].forEach(function (type) {
+        document.addEventListener(type, function () {
+          clock()
+          if (covered()) return
+          if (waiting) now()
+          else left()
+        })
+      })
+    }
+
+    // ---------- on a phone ----------
+    // The game opens on its own page, which can't be heard from here. The browser's back button brings
+    // this page back (from its memory, or loaded again), with the time the game was opened kept for
+    // this tab, and play.mirg.ai says the last score in that game on this device (/_mirg/last-score,
+    // in a hidden frame), if its leaderboard helper kept one since.
+    function lastScore(from) {
+      return new Promise(function (resolve) {
+        var ask = document.createElement('iframe')
+        function done(n) {
+          clearTimeout(timer)
+          window.removeEventListener('message', answer)
+          ask.remove()
+          resolve(n)
+        }
+        function answer(e) {
+          var d = e.data
+          if (e.source !== ask.contentWindow || e.origin !== PLAY_HOST || !d || d.mirgGame !== 'last') return
+          done(typeof d.at === 'number' && d.at >= from ? points(d.score) : null)
+        }
+        var timer = setTimeout(function () { done(null) }, 1500)
+        window.addEventListener('message', answer)
+        ask.hidden = true
+        ask.title = 'Your last score'
+        ask.setAttribute('sandbox', 'allow-scripts allow-same-origin')
+        ask.src = PLAY_HOST + '/_mirg/last-score?g=' + name
+        document.body.appendChild(ask)
+      })
+    }
+    /** Back on this page after `ms` of a game: the card, or (iPhones, a minute or more) the app's. */
+    function back(ms, scored) {
+      Promise.resolve(ms >= PLAYED || scored ? now() : false).then(function (shown) {
+        if (!shown && ms >= MINUTE && isGame) appNudge.show()
+      })
+    }
     window.addEventListener('pageshow', function () {
-      var at = Number(read('sessionStorage', 'mirg-app-nudge-left'))
-      write('sessionStorage', 'mirg-app-nudge-left', null)
-      if (at && Date.now() - at >= PLAYED && Date.now() - at < 3 * 60 * 60 * 1000) show()
+      var at = Number(visit(LEFT_KEY))
+      visit(LEFT_KEY, null)
+      var ms = Date.now() - at
+      if (!at || ms > 3 * 60 * MINUTE) return
+      isKnown
+        .then(function () { return lastScore(at) })
+        .then(function (n) {
+          heard(n)
+          back(ms, n !== null)
+        })
     })
     var filledAt = 0
+
     return {
+      /** This page is a game (not an app, which none of this is for): a friend's score to beat shows. */
+      game: function () {
+        isGame = true
+        game()
+        if (!friend) return
+        var line = document.getElementById('play-beat')
+        line.textContent = 'Your friend scored ' + words(friend) + '. Can you beat it?'
+        line.hidden = false
+        note('beat')
+      },
+      watch: watch,
       /** The game is opening on its own page (the big Play button). */
       leaving: function () {
-        if (iphone) write('sessionStorage', 'mirg-app-nudge-left', String(Date.now()))
+        visit(LEFT_KEY, String(Date.now()))
       },
       /** The game filled the screen (on) or was closed with the × (off). */
       filled: function (on) {
         if (on) return void (filledAt = Date.now())
-        var played = filledAt && Date.now() - filledAt >= PLAYED
+        var ms = filledAt ? Date.now() - filledAt : 0
         filledAt = 0
-        if (played && appNudge.game) show()
+        back(ms, waiting)
       },
-      /** Whether this page is a game (the card says "play"): set once the page knows. */
-      game: false
+      /** What the Remix button offers, once known. */
+      remix: function (mode) {
+        can = mode
+        canKnown.splice(0).forEach(function (fn) { fn() })
+        if (!card.hidden) fill()
+      },
+      tags: function (list) {
+        type = list.map(function (t) { return String(t).toLowerCase() }).filter(function (t) { return TYPES.test(t) })[0] || ''
+        if (!card.hidden) fill()
+      },
+      score: function () { return best },
+      words: words,
+      note: note
     }
   })()
 
@@ -685,37 +1038,55 @@
     box.classList.toggle('filled', on)
     document.documentElement.classList.toggle('play-filled', on)
     exit.hidden = !on
-    appNudge.filled(on)
+    pause.filled(on)
   }
   // The game's picture with a big Play button (play.html's mirgPlay.launcher), which opens the game on
-  // its own page: no Full screen button, and the app card (above) knows when the game was opened.
+  // its own page: no Full screen button, and the cards (pause) know when the game was opened.
   function launched() {
     document.getElementById('play-full').hidden = true
     var a = box.querySelector('.play-launch')
-    if (a) a.addEventListener('click', appNudge.leaving)
+    if (a) a.addEventListener('click', pause.leaving)
   }
 
   // Share: on a phone, the phone's own share panel (Messages, WhatsApp…); elsewhere, copy the link.
-  // ref=share tells Mirg's visit count that the player came from a shared link.
+  // ref=share tells Mirg's visit count that the player came from a shared link. Once their score is
+  // known, the same buttons (under the game and on the card) dare a friend to beat it: the link carries
+  // the number and nothing about who sent it.
+  var shareButtons = ['play-share', 'play-card-share'].map(function (id) {
+    return document.getElementById(id)
+  })
   function shareButton(t) {
-    var button = document.getElementById('play-share')
-    var url = location.origin + '/play?g=' + encodeURIComponent(name) + '&ref=share'
-    var label = button.textContent
-    var say = function (text) {
-      button.textContent = text
-      setTimeout(function () { button.textContent = label }, 2000)
-    }
-    button.hidden = false
-    button.addEventListener('click', function () {
-      if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-        navigator.share({ title: t, text: 'Play ' + t + ', a game made with Mirg', url: url }).catch(function () {})
-        return
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(function () { say('Link copied') }, function () { window.prompt('Copy this link:', url) })
-      } else {
-        window.prompt('Copy this link:', url)
-      }
+    shareButtons.forEach(function (button) {
+      button.setAttribute('data-plain', button.textContent)
+      button.hidden = false
+      button.addEventListener('click', function () {
+        var score = pause.score()
+        var url = location.origin + '/play?g=' + encodeURIComponent(name) + (score ? '&beat=' + score : '') + '&ref=share'
+        var copied = function () {
+          button.textContent = 'Link copied'
+          setTimeout(shareLabels, 2000)
+          pause.note('share')
+        }
+        if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+          var text = score ? 'I scored ' + pause.words(score) + ' in ' + t + '. Can you beat it?' : 'Play ' + t + (elsewhere ? ' on Mirg' : ', a game made with Mirg')
+          navigator.share({ title: t, text: text, url: url }).then(function () { pause.note('share') }, function () {})
+          return
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(copied, function () { window.prompt('Copy this link:', url) })
+        } else {
+          window.prompt('Copy this link:', url)
+        }
+      })
+    })
+    shareLabels()
+  }
+  function shareLabels() {
+    var score = pause.score()
+    shareButtons.forEach(function (button) {
+      button.textContent = score ? 'Beat my score: ' + pause.words(score) : button.getAttribute('data-plain')
+      button.classList.toggle('dare', Boolean(score))
+      if (score) button.title = 'Send a friend a link to beat your score'
     })
   }
 
@@ -907,6 +1278,7 @@
     // mode: 'remix', 'own' (Make a copy), 'ask', 'asked', or '' for no button.
     function show(next) {
       mode = next
+      pause.remix(next)
       if (!next) {
         if (button) button.hidden = true
         return

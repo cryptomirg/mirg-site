@@ -1377,6 +1377,10 @@ footer.site .spacer {
 .play-head .lead {
   margin: 8px 0 0;
 }
+/* The game right under its title, so more of it fits in the window. */
+.play-head + section {
+  padding-top: 10px;
+}
 .play-frame {
   position: relative;
   width: 100%;
@@ -1531,6 +1535,216 @@ html.play-filled body {
 .play-made {
   color: var(--muted);
   font-size: 15px;
+}
+/* At a pause (play.js), "Play next" comes up to just under the game: see .play-next.moved below. */
+.play-bar.moved {
+  margin-bottom: 18px;
+}
+/* The score makes the share button longer: the buttons stay on one line. */
+@media (min-width: 1000px) {
+  .play-bar:has(.dare) .play-made {
+    display: none;
+  }
+}
+/* A friend's challenge, before the game: "Your friend scored 1,240. Can you beat it?" */
+.play-beat {
+  width: fit-content;
+  margin: 12px 0 0;
+  padding: 7px 14px;
+  border: 1px solid #4a4a4a;
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 1.4;
+}
+@media (max-width: 400px) {
+  .play-beat {
+    padding: 7px 12px;
+    font-size: 15px;
+  }
+}
+/* A share button once there is a score to beat: with the share arrow, so it reads as sending it. */
+.btn.dare::before {
+  content: '';
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+  -webkit-mask: var(--share-arrow) center / contain no-repeat;
+  mask: var(--share-arrow) center / contain no-repeat;
+  --share-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 15V3M7 8l5-5 5 5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7'/%3E%3C/svg%3E");
+}
+/* The card at a pause: make your own, challenge a friend, play the next one. In the page under the game
+   (phones, narrow windows) or beside its title (wide windows, below), never over the game. */
+.play-card {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  margin: 14px 0 0;
+  padding: 16px;
+  border: 1px solid #3a3a3a;
+  border-radius: 14px;
+  background: var(--panel);
+  animation: play-card-in 0.3s ease-out;
+}
+@keyframes play-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .play-card {
+    animation: none;
+  }
+}
+.play-card h2 {
+  margin: 0;
+  padding-right: 36px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+.play-card p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.45;
+}
+.play-card .play-card-score {
+  margin: 0 0 4px;
+  padding-right: 36px;
+  color: var(--ok);
+  font-weight: 600;
+}
+/* The × is beside the score, so the title has the whole line. */
+.play-card-score:not([hidden]) + h2 {
+  padding-right: 0;
+}
+.play-card-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.play-card-ideas a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid #444;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.3;
+  text-decoration: none;
+}
+.play-card-ideas a:hover {
+  border-color: #6a6a6a;
+}
+.play-card-go {
+  display: grid;
+  gap: 8px;
+}
+.play-card .btn {
+  font-family: inherit;
+}
+.play-card-go .btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  font-size: 15px;
+}
+.play-card-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.play-card-close:hover {
+  color: var(--text);
+}
+@media (min-width: 1000px) {
+  .play-head.with-card .wrap {
+    position: relative;
+  }
+  /* One line each, so the title takes no more room than it had and the game stays put. */
+  .play-head.with-card h1,
+  .play-head.with-card h1 ~ p {
+    max-width: calc(100% - 710px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .play-head.with-card .play-beat {
+    padding: 7px 10px;
+    font-size: 14px;
+  }
+  .play-head .play-card {
+    position: absolute;
+    top: -38px;
+    right: 20px;
+    width: 690px;
+    grid-template-columns: minmax(0, 1fr) 196px;
+    align-items: center;
+    gap: 20px;
+    margin: 0;
+    padding: 12px 44px 12px 18px;
+  }
+  .play-head .play-card h2 {
+    padding-right: 0;
+    font-size: 18px;
+  }
+  .play-head .play-card p {
+    margin: 0;
+    padding-right: 0;
+    font-size: 14px;
+  }
+  .play-head .play-card-ideas {
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .play-head .play-card-ideas a {
+    min-height: 34px;
+    padding: 4px 11px;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+  .play-head .play-card-go {
+    gap: 6px;
+  }
+  .play-head .play-card-go .btn {
+    min-height: 0;
+    padding: 6px 10px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .play-head .play-card-close {
+    top: 2px;
+    right: 2px;
+    width: 38px;
+    height: 38px;
+  }
+}
+/* Back from the game's own page on a phone: its picture makes room for the card under it. */
+.play-frame.launched.played {
+  aspect-ratio: 2 / 1;
+}
+@media (min-width: 620px) and (max-width: 999px) {
+  .play-card-go {
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+  }
 }
 
 /* ---------- comments under a game ---------- */
@@ -2347,6 +2561,10 @@ html.play-filled body {
 }
 .play-next {
   margin-top: 28px;
+}
+/* Just under the game's buttons or its card (play.js); the row after it pulls up 50px (.play-report-row). */
+.play-next.moved {
+  margin-bottom: 64px;
 }
 
 /* ---------- creator stats (stats.js) ---------- */

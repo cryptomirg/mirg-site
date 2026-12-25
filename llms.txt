@@ -4,7 +4,7 @@
 
 ## Play: the catalog on mirg.ai
 
-- Every game and app on [mirg.ai](https://mirg.ai/) was made by a person describing it to Mirg. Each has its own page, mirg.ai/play?g=<name>, with what it is, who made it and its tags; the game plays right on the page.
+- The games and apps on [mirg.ai](https://mirg.ai/) come from people who described them to Mirg, or who built them elsewhere and [published them here](https://mirg.ai/publish). Each has its own page, mirg.ai/play?g=<name>, with what it is, who made it and its tags; the game plays right on the page.
 - Playing is free and needs no account. Games work with a keyboard, a mouse or touch, depending on the game.
 - Kinds of games: action, arcade, puzzle, adventure, 3D, quiz, shooter, education, strategy, sports, racing, word games, games for kids, horror, simulation and more. Each tag has its own page, such as [sports games](https://mirg.ai/games/sports), [racing games](https://mirg.ai/games/racing) or [puzzle games](https://mirg.ai/games/puzzle).
 - Apps: small tools people made, such as a grocery list, a bill splitter, language practice and a voiceover recorder. See [apps](https://mirg.ai/apps). An app that uses AI asks first, and its AI counts against the visitor's own Mirg tokens.
@@ -15,6 +15,7 @@
 - In a web browser: [mirg.ai/create](https://mirg.ai/create). Nothing to install. Makes web games and apps, played and tested right there, with computer, iPhone, Android and iPad previews.
 - Desktop app for Mac (macOS 12 or later, Apple Silicon or Intel) and Windows (10 and 11): [download](https://mirg.ai/download). Projects are ordinary folders on your own computer. Besides web and phone games it works with game engines (below).
 - iPhone: the [Mirg app on the App Store](https://apps.apple.com/us/app/mirg/id6830929948). Play games made with Mirg full screen, download some to play offline, use mini apps, and make your own games by describing them. For ages 13 and up; every game in it is checked by Mirg first.
+- Already built a web game or app somewhere else, by hand or with a coding agent such as Claude Code, Cursor or Codex? Put it on Mirg at [mirg.ai/publish](https://mirg.ai/publish): drop its folder there. Free, with no ads, on a link anyone can open.
 - One account works everywhere: sign in with an email address (or Google, or Apple on iPhone). No API keys.
 
 ## What the agent does
@@ -73,6 +74,7 @@ Each has a real example: the request, what the agent did, how long it took, and 
 - [Home](https://mirg.ai/): every game and app people listed, to play in a browser
 - [Apps](https://mirg.ai/apps): apps people made with Mirg
 - [Make one in your browser](https://mirg.ai/create)
+- [Publish one you already built](https://mirg.ai/publish)
 - [Download](https://mirg.ai/download): the desktop app for Mac and Windows
 - [iPhone app](https://apps.apple.com/us/app/mirg/id6830929948)
 - [About](https://mirg.ai/about): how Mirg works, with a demonstration

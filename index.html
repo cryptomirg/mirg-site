@@ -22,13 +22,22 @@
     <link rel="canonical" href="https://mirg.ai/" />
     <link rel="icon" href="assets/icon.png?v=2" />
     <script type="application/ld+json">[{"@context": "https://schema.org", "@type": "WebSite", "name": "Mirg", "url": "https://mirg.ai/"}, {"@context": "https://schema.org", "@type": "Organization", "name": "Mirg", "legalName": "Milad Mirg LLC", "url": "https://mirg.ai/", "logo": "https://mirg.ai/assets/icon.png?v=2", "email": "support@mirg.ai"}]</script>
-    <link rel="stylesheet" href="styles.css?v=48" />
+    <link rel="stylesheet" href="styles.css?v=49" />
+    <style>
+      /* The header's quiet link for people who built a game elsewhere: on phones only the one under the games shows. */
+      @media (max-width: 760px) {
+        header.site nav .nav-publish {
+          display: none;
+        }
+      }
+    </style>
   </head>
   <body>
     <header class="site">
       <div class="wrap wide">
         <a class="logo" href="/"><img src="assets/icon.png?v=2" alt="" />Mirg</a>
         <nav>
+          <a class="nav-publish" href="/publish">Already built a game? Publish it</a>
           <a class="btn primary small" href="/create">Make your own game</a>
         </nav>
       </div>
@@ -82,6 +91,7 @@
             <span class="play-made">Want yours here? Make a game in Mirg and share it.</span>
             <a class="btn primary" href="/create">Make a game in your browser</a>
             <a class="btn" data-download="auto" href="/download">Download the desktop app</a>
+            <span class="play-made">Already built a game? <a href="/publish">Publish it</a></span>
           </div>
         </div>
       </section>
@@ -97,7 +107,7 @@
         <span data-version></span>
       </div>
     </footer>
-    <script src="site.js?v=36"></script>
+    <script src="site.js?v=37"></script>
     <script src="favs.js?v=1"></script>
     <script src="words.js?v=1"></script>
     <script src="recs.js?v=6"></script>

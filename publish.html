@@ -23,7 +23,7 @@
     <!-- The same questions and answers as at the bottom of the page: change both together (e2e/publish-web.spec.ts checks). -->
     <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Who owns what I publish?", "acceptedAnswer": {"@type": "Answer", "text": "You do. Publishing lets Mirg host it, let people play it, and show its name and picture, for as long as you share it. You can publish it anywhere else too. The full wording is in the terms."}}, {"@type": "Question", "name": "Does it cost anything?", "acceptedAnswer": {"@type": "Answer", "text": "No. Publishing is free, playing is free, and there are no ads. Mirg sells plans for building with its AI, and you do not need one to publish."}}, {"@type": "Question", "name": "What about a game with a server?", "acceptedAnswer": {"@type": "Answer", "text": "Mirg hosts what runs in the browser: HTML, JavaScript, pictures and sounds. It does not run your server or database. A game can still talk to a server you host somewhere else, at an https address. Something published as an app cannot contact other websites."}}, {"@type": "Question", "name": "What are the limits?", "acceptedAnswer": {"@type": "Answer", "text": "Up to 100 MB and 1,000 files each. A free account keeps 3 creations live at a time, and a paid plan 50. Updating one keeps its link and does not count again."}}, {"@type": "Question", "name": "Can I change it or take it down?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, any time. Publish again and pick the one to update, and the link stays the same. To take one down, sign in on this page, find it under Your creations and press Take down."}}, {"@type": "Question", "name": "Does anyone check it first?", "acceptedAnswer": {"@type": "Answer", "text": "An automatic check looks at each version. Most open right away. If it is not sure, for example when something asks for passwords or card details or is about crypto, a person at Mirg looks before the link opens."}}]}</script>
     <link rel="stylesheet" href="styles.css?v=49" />
-    <link rel="stylesheet" href="publish.css?v=1" />
+    <link rel="stylesheet" href="publish.css?v=2" />
   </head>
   <body class="pub">
     <header class="site">
@@ -253,7 +253,6 @@
                 <button type="button" class="btn" id="pub-another">Publish another</button>
                 <a class="btn" href="/stats">See your stats</a>
               </div>
-              <div id="pub-plan" class="pub-plan" hidden></div>
             </div>
 
             <!-- What this maker published before -->
@@ -383,6 +382,6 @@
       } catch (e) {}
     </script>
     <script src="site.js?v=37"></script>
-    <script type="module" src="publish.js?v=1"></script>
+    <script type="module" src="publish.js?v=3"></script>
   </body>
 </html>

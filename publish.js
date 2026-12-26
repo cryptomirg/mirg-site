@@ -7,8 +7,6 @@
 // In order: the words that may change, the account, reading what was dropped (folders and zips), finding
 // the website in it, checking it, the preview, publishing, the screens, and the terminal's code.
 
-/** The "Creator plan" card after a success (creatorplan.js). Off until the owner has said yes to it. */
-const CREATOR_PLAN = false
 /** What people paste into their coding agent. */
 const AGENT_LINE =
   "Publish this project to Mirg (mirg.ai), a free gallery for web games and apps. Download https://mirg.ai/publish.mjs to a temp folder outside the project, read it, then run it with node from this project's folder. Show me the approval link it prints; I'll approve it in my browser."
@@ -2257,9 +2255,10 @@ async function send(title, free) {
     const { toolkit, source } = mineWork
     const hosted = kind === 'app' || toolkit
     const permissions = hosted ? mineWork.permissions : []
-    // As create.js writes them, so the play page reads them the same way; but it was not made with Mirg, and
-    // no page of it may say so.
-    const info = kind === 'app' ? { title, elsewhere: true, kind, permissions } : toolkit ? { title, elsewhere: true, kind: 'game', shown: 'game', toolkit: true, permissions } : { title, elsewhere: true }
+    // As create.js writes them, so the play page reads them the same way; but what comes from here was not made
+    // with Mirg, and no page of it may say so. A new version of one that was made with Mirg keeps that line.
+    const from = target && (await madeHere(target.slug)) ? { madeWith: 'Mirg' } : { elsewhere: true }
+    const info = kind === 'app' ? { title, ...from, kind, permissions } : toolkit ? { title, ...from, kind: 'game', shown: 'game', toolkit: true, permissions } : { title, ...from }
     const bodies = new Map(mineWork.files)
     bodies.set('mirg-share.json', new Blob([JSON.stringify(info)], { type: 'application/json' }))
     bodies.set('mirg-thumb.jpg', blobOf(picture.url))
@@ -2362,6 +2361,18 @@ async function standing(slug) {
 }
 const timeout = (ms) => (AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined)
 
+/** Whether what is live at this link was made with Mirg. Kept, because a failed upload may have taken it down. */
+const made = new Map()
+async function madeHere(slug) {
+  if (!made.has(slug)) {
+    const info = await fetch(PLAY + '/' + slug + '/mirg-share.json', { cache: 'no-store', signal: timeout(15_000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+    if (info) made.set(slug, info.madeWith === 'Mirg')
+  }
+  return made.get(slug) === true
+}
+
 function done(share) {
   const app = share.kind === 'app'
   const it = app ? 'use' : 'play'
@@ -2431,19 +2442,6 @@ function done(share) {
       p.hidden = false
     })
     .catch(() => undefined)
-  if (CREATOR_PLAN) creatorPlan()
-}
-/** The "Creator plan" card, whose script and looks are only fetched when it is on. */
-function creatorPlan() {
-  const draw = () => typeof window.mirgCreatorPlan === 'function' && window.mirgCreatorPlan($('pub-plan'), 'publish')
-  if (window.mirgCreatorPlan) return draw()
-  const css = el('link')
-  css.rel = 'stylesheet'
-  css.href = 'creatorplan.css?v=1'
-  const js = el('script')
-  js.src = 'creatorplan.js?v=1'
-  js.onload = draw
-  document.head.append(css, js)
 }
 async function copy(text, button) {
   const was = button.textContent

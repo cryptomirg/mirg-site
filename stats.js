@@ -10,7 +10,6 @@
 //     and on each card how far its game is from the next tokens
 //   - remix: requests to remix this maker's games (Yes / No) and their own requests (#remix), and on
 //     each card the "Let others remix this" switch and how often it was copied and remixed
-//   - last, under the maker's own numbers: the "Creator plan" card (creatorplan.js)
 ;(function () {
   var SUPABASE = 'https://dlnmbeqdtpyjkprkxfvt.supabase.co'
   var KEY = 'sb_publishable_RTQ8CSTfuHByAw1-_bbqag_NX0-kQhp'
@@ -761,8 +760,6 @@
       list.appendChild(gameCard(g, data.play_tokens))
     })
     $('stats-empty').hidden = games.length > 0
-    // Only for makers with something shared, and under everything of theirs.
-    if (games.length && window.mirgCreatorPlan) window.mirgCreatorPlan($('stats-plan'), 'stats')
   }
 
   token().then(function (t) {

@@ -338,6 +338,8 @@ async function refreshMe() {
   }
   try {
     me = await call('GET', '/me')
+    // The play page remembers for a day that an account has no plan (saves.js): not once it has one.
+    if (me && me.plan !== 'free' && /"plan":"(free|unknown)"/.test(localStorage.getItem('mirg-saves-plan') || '')) localStorage.removeItem('mirg-saves-plan')
   } catch (e) {
     if (!session()) me = null
   }

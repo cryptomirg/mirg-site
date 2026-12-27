@@ -877,3 +877,22 @@ var MIRG_APPS_LIVE = true
   bar.querySelector('a').addEventListener('click', function () { setTimeout(done, 300) })
   document.body.insertBefore(bar, document.body.firstChild)
 })()
+
+// Cloud saves: a game played on its own page (phones) and closed there could not send its last progress.
+// The next page of mirg.ai does (saves.js; the play page looks after itself). Only when this browser has
+// noted such a game, for an account whose progress is kept: everybody else loads nothing.
+;(function () {
+  try {
+    if (!localStorage.getItem('mirg-saves-left') || !localStorage.getItem('mirg-web-session') || document.getElementById('play-title')) return
+  } catch (e) {
+    return
+  }
+  function send() {
+    var s = document.createElement('script')
+    s.src = 'saves.js?v=1'
+    s.onload = function () { window.mirgSaves && mirgSaves.flush && mirgSaves.flush().catch(function () {}) }
+    document.body.appendChild(s)
+  }
+  if (document.readyState === 'complete') setTimeout(send, 1500)
+  else addEventListener('load', function () { setTimeout(send, 1500) })
+})()

@@ -152,6 +152,27 @@
                   frame.src = src
                   setTimeout(release, 10000)
                 },
+                /**
+                 * Someone on Pro or Max: their progress is put in place first (saves.js), 3 seconds at most,
+                 * under the game's picture. `go` opens the game, once: when saves.js says so, or without
+                 * it after 4 seconds (it did not load).
+                 */
+                wait: function (go, pic) {
+                  play.started = true
+                  play.held = true
+                  play.cover(pic)
+                  play.go = function () {
+                    play.go = function () {}
+                    go()
+                  }
+                  setTimeout(function () {
+                    if (!play.taken) play.go()
+                  }, 4000)
+                },
+                /** Opens the game: what `wait` was given. saves.js takes over by setting `taken`. */
+                go: function () {},
+                held: false,
+                taken: false,
                 /** The game's picture with a big Play button, which opens the game on its own page. */
                 launcher: function (href, title, pic) {
                   play.started = true
@@ -196,7 +217,23 @@
               })
               if (!start || start.status !== 'ok' || start.kind !== 'game') return
               if (matchMedia('(pointer: coarse)').matches) play.launcher(start.frame, start.title, start.picture)
+              else if (synced()) play.wait(function () { play.open(start.frame, start.picture) }, start.picture)
               else play.open(start.frame, start.picture)
+              /**
+               * Signed in with an account whose progress is the same on every device, as saves.js noted here
+               * (or whose progress in this game made room for someone else's on this computer).
+               */
+              function synced() {
+                try {
+                  var s = JSON.parse(localStorage.getItem('mirg-web-session') || 'null')
+                  if (!s) return false
+                  var me = JSON.parse(atob(s.accessToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub
+                  var plan = (JSON.parse(localStorage.getItem('mirg-saves-plan') || 'null') || {})[me]
+                  return Boolean(plan && (plan.plan === 'ok' || plan.plan === 'lapsed')) || (localStorage.getItem('mirg-saves-away') || '').indexOf('|' + g + '"') > 0
+                } catch (e) {
+                  return false
+                }
+              }
             })()
           </script>
           <div class="play-bar">
@@ -299,11 +336,12 @@
         <span data-version></span>
       </div>
     </footer>
-    <script src="site.js?v=37"></script>
+    <script src="site.js?v=38"></script>
     <script src="favs.js?v=1"></script>
     <script src="words.js?v=1"></script>
     <script src="recs.js?v=6"></script>
     <script src="apphost.js?v=9"></script>
-    <script src="play.js?v=26"></script>
+    <script src="saves.js?v=1"></script>
+    <script src="play.js?v=27"></script>
   </body>
 </html>

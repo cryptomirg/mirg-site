@@ -307,13 +307,25 @@
     // (tested Nov 2026: every way of embedding it), so the game opens on its own page instead,
     // where it fills the screen and taps work. Computers keep it embedded here.
     var embedded = !matchMedia('(pointer: coarse)').matches
+    var saves = window.mirgSaves
     if (!play.started) {
       if (embedded && window.MirgAppHost) MirgAppHost.onlyFrames([PLAY_HOST])
-      if (embedded) play.open(base + joinQuery, picture())
-      else play.launcher(base + joinQuery, t, picture())
+      if (!embedded) play.launcher(base + joinQuery, t, picture())
+      else if (saves && saves.on()) play.wait(function () { play.open(base + joinQuery, picture()) }, picture())
+      else play.open(base + joinQuery, picture())
     }
     if (embedded) pause.watch(PLAY_HOST)
     else launched()
+    // Pro and Max: the game's progress is the same on every device (saves.js). For everyone else this
+    // only opens the game, if it is not open yet.
+    if (saves) {
+      play.taken = true
+      try {
+        saves.begin({ slug: name, title: t, embedded: embedded, held: play.held, start: function () { play.go() }, link: box.querySelector('.play-launch'), later: function (fn) { afterGame(function () { idle(fn) }) } })
+      } catch (e) {
+        play.go()
+      }
+    }
     shareButton(t)
     inviteButton(t)
     favButton(t, info.kind)

@@ -3721,6 +3721,24 @@ function dropThinking(messages) {
   return dropped
 }
 
+/**
+ * Claude's steps are sent on as they are written, as in the app, so that a file on its way is counted when
+ * someone presses Stop. Nobody has checked such a step before it gets here: this says what is wrong with it,
+ * or nothing. A write without its content would empty the file.
+ */
+function stepProblem(name, raw) {
+  let input = {}
+  try {
+    if (raw) input = JSON.parse(raw)
+  } catch (e) {
+    return 'Not run: this step did not arrive whole (its input is not valid JSON). Nothing was changed. Send it again.'
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return 'Not run: the input of a step must be a JSON object. Nothing was changed. Send it again.'
+  const tool = TOOLS.find((t) => t.name === name)
+  const missing = ((tool && tool.input_schema.required) || []).filter((key) => input[key] === undefined)
+  return missing.length ? 'Not run: ' + missing.join(' and ') + (missing.length > 1 ? ' are' : ' is') + ' missing. Nothing was changed. Send the step again, whole.' : ''
+}
+
 const ADAPTERS = {
   anthropic: {
     mend(messages) {
@@ -3771,7 +3789,7 @@ const ADAPTERS = {
         max_tokens: 12000,
         stream: true,
         system: [{ type: 'text', text: systemFor(project), cache_control: { type: 'ephemeral' } }],
-        tools: TOOLS,
+        tools: TOOLS.map((t) => Object.assign({ eager_input_streaming: true }, t)),
         messages: withCache(messages)
       }
       if (hasEffort(model)) {
@@ -3817,11 +3835,12 @@ const ADAPTERS = {
           if (!b) continue
           if (b.type === 'tool_use') {
             b.raw = b.json
+            b.problem = stepProblem(b.name, b.json)
+            // The chat keeps what was asked for, but only an object can go back to Claude.
             try {
               b.input = b.json ? JSON.parse(b.json) : {}
-            } catch (e) {
-              b.input = {}
-            }
+            } catch (e) {}
+            if (!b.input || typeof b.input !== 'object' || Array.isArray(b.input)) b.input = {}
             delete b.json
           }
           ui.stop(b)
@@ -3855,7 +3874,7 @@ const ADAPTERS = {
       }
       if (!content.length) content.push({ type: 'text', text: '(no reply)' })
       if (!opts.dryRun) messages.push({ role: 'assistant', content })
-      result.calls = content.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: b.input }))
+      result.calls = all.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: b.input || {}, problem: b.problem }))
       result.stop = stop === 'refusal' ? 'refusal' : stop === 'tool_use' && result.calls.length ? 'tools' : 'end'
       return result
     }
@@ -4309,6 +4328,7 @@ async function agent(text, files, sent) {
             removeItem(step)
           }
           try {
+            if (call.problem) throw new Error(call.problem)
             if (asked) throw new Error('One question card at a time: put up to 3 questions in one ask_user.')
             const questions = readQuestions(call.input)
             // `text` is what a recap says of it.
@@ -4326,6 +4346,7 @@ async function agent(text, files, sent) {
         let isError = false
         let image = null
         try {
+          if (call.problem) throw new Error(call.problem)
           const r = await runTool(call.name, call.input || {}, (title) => {
             item.title = title
             refresh(item)

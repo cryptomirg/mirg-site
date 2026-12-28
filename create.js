@@ -3270,8 +3270,13 @@ If the user asks for Godot, Unity, Unreal, Roblox, Minecraft mods or pygame, say
 The Share button at the top gives the user a link anyone can open on a computer or a phone, with nothing to install, and can list it on mirg.ai. Suggest it when it works.`
 ].join('\n\n')
 
+/** For accounts whose apps may search the web (the 'search' switch). Kept in step with SEARCH_GUIDE in src/main/agent/prompt.ts. */
+const SEARCH_GUIDE = `
+  - await Mirg.ai.search(question, { system, json: true, near, sites, searches }) searches the web live and answers from what it finds: { answer, sources: [{ title, url, quote, cited }], searches, tokens }. Use it when the app needs something current or local that the AI cannot know (what is on tonight, opening hours, prices, news, conditions): never invent such facts or a web address to fetch them from. Write the question from what the person chose; with json: true name the exact fields you want, and expect null for what was not found. When searches comes back 0 it answered without looking: do not show that as something found. near is a place in words ('Logan Square, Chicago'), sites keeps to certain websites (['nps.gov']), searches is 1 to 5 (3 when left out: more finds more, takes longer and uses more), and model works as for ask. It takes 10 to 40 seconds and uses more of the person's Mirg tokens than ask, a few thousand: run it only when they press a button, show that it is searching, and keep the last answer with Mirg.device so nobody pays twice for the same search. Always show the sources as links with the answer, and say to check times and prices there. In the preview it works too, with the maker's own Mirg tokens: try the screens with a made-up answer first, then run one real search, and more only when the user asks.`
+const withSearch = (text) => (me && Array.isArray(me.features) && me.features.includes('search') ? text.replace('\n  - Any call can fail:', () => SEARCH_GUIDE + '\n  - Any call can fail:') : text)
+
 /** What the agent is told: anything (with apps on), a game, or an app for an older app project; for a remix, what it came from. */
-const systemFor = (p) => (appsOn() ? ANY_SYSTEM : p && p.kind === 'app' ? APP_SYSTEM : SYSTEM) + remixPrompt(p)
+const systemFor = (p) => withSearch(appsOn() ? ANY_SYSTEM : p && p.kind === 'app' ? APP_SYSTEM : SYSTEM) + remixPrompt(p)
 /** A game or an app, as it will be shared: the maker's pick (or Mirg's guess), else an app when it uses the Mirg app toolkit. */
 function kindOf(p) {
   if (!p) return 'game'

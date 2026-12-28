@@ -644,6 +644,128 @@
       return JSON.parse(t)
     }
 
+    // Limits per app per day on this device, kept by Mirg's page (an app cannot change them), so an
+    // app cannot keep spending someone's tokens after they allowed it once: a number of requests,
+    // and an amount of Mirg tokens (a few requests on the most powerful models use it up).
+    function aiDay() {
+      var today = new Date().toISOString().slice(0, 10)
+      var used = readJson(aiDayKey, null)
+      return used && used.day === today ? used : { day: today, n: 0, tokens: 0 }
+    }
+    function aiDayCheck() {
+      var used = aiDay()
+      if (!preview && (used.n >= AI_PER_APP_PER_DAY || (used.tokens || 0) >= AI_TOKENS_PER_APP_PER_DAY)) throw error('ai_daily_limit', 'This app has used as much AI as Mirg allows in a day. Try again tomorrow.')
+    }
+    function aiDayNote(tokens) {
+      if (preview) return
+      var used = aiDay()
+      used.n++
+      used.tokens = (used.tokens || 0) + tokens
+      lsSet(aiDayKey, JSON.stringify(used))
+    }
+    /** What an app hears when Mirg turned its request down; out of tokens, the person is told as well. */
+    function aiRefused(status, msg) {
+      // The iPhone app: tokens come from Account in the app, and no message names plans or prices.
+      if (phone) {
+        if (status === 402 || /free plan|add credits|upgrade|pricing|\$/i.test(msg)) {
+          ask('Out of Mirg tokens', 'You have used the Mirg tokens this needs. You can get more from Account in the Mirg app.', [{ label: 'OK', value: true, primary: true }], title)
+          return error('limit', 'You are out of Mirg tokens.')
+        }
+        if (status === 401) return error('sign_in', 'Close this app and open it again to sign in.')
+        return error('ai_error', status === 403 ? 'This Mirg account cannot use AI right now. Write to support@mirg.ai.' : 'The AI did not answer. Try again.')
+      }
+      if (status === 402 || /free plan|add credits|upgrade/i.test(msg)) {
+        ask('Out of Mirg tokens', 'You have used the Mirg tokens this needs. Add credits or upgrade at mirg.ai/pricing to keep using AI in apps.', [{ label: 'OK', value: true, primary: true }], title)
+        return error('limit', msg)
+      }
+      return error('ai_error', msg)
+    }
+
+    // ---------- searching the web, paid from the visitor's own Mirg tokens ----------
+    // The search itself runs on Mirg's servers (supabase/functions/_shared/search.ts).
+    var searchOkKey = 'mirg-app-search-ok:' + (opts.slug || opts.key || 'app')
+    var searchAsking = null
+    /** Asked before an app's first search, and again before its first with a pricier model: it takes more than a question to the AI. */
+    function searchConsent(tier) {
+      var allowed = lsGet(searchOkKey)
+      if (preview || (TIER_RANK[allowed] !== undefined && TIER_RANK[allowed] >= TIER_RANK[tier])) return Promise.resolve()
+      // One question at a time, whatever an app starts at once.
+      if (searchAsking) {
+        return searchAsking.then(function () {
+          return searchConsent(tier)
+        })
+      }
+      searchAsking = ask(
+        'Let this app search the web?',
+        'What you ask goes through Mirg to an AI company (Anthropic), which searches the web and answers. ' +
+          (tier === 'standard' ? 'A search usually uses 1,000 to 4,000 of your Mirg tokens.' : 'This app uses a more powerful AI model, so a search uses many more of your Mirg tokens than usual, often 10,000 or more.') +
+          ' Mirg limits how much one app can use in a day. You can stop at any time by closing the app.',
+        [
+          { label: 'Not now', value: false },
+          { label: 'Allow', value: true, primary: true }
+        ],
+        title
+      ).then(function (yes) {
+        if (!yes) throw error('ai_declined', 'Searching the web was not allowed.')
+        lsSet(searchOkKey, tier)
+      }).finally(function () {
+        searchAsking = null
+      })
+      return searchAsking
+    }
+    var SEARCH_ERRORS = { mirg_search_off: 'search_off', mirg_search_failed: 'ai_error', mirg_search_blocked: 'ai_blocked', mirg_search_format: 'ai_json', mirg_search_sites: 'search_sites', mirg_bad_request: 'search_bad', mirg_search_busy: 'ai_busy', mirg_search_limit: 'ai_daily_limit' }
+    function searchWeb(a) {
+      var question = String(a.question || '')
+      if (!question.trim()) throw error('ai_empty', 'There is nothing to search for.')
+      if (aiBusy >= 3) throw error('ai_busy', 'Wait for the last answers before asking more.')
+      var pick = pickModel({ model: a.model })
+      aiDayCheck()
+      var zone = ''
+      try {
+        zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      } catch (e) {}
+      var body
+      try {
+        body = JSON.stringify({ question: question, system: a.system, json: a.json === true, model: a.model, near: a.near, sites: a.sites, searches: a.searches, maxTokens: a.maxTokens, timeZone: zone })
+      } catch (e) {
+        throw error('search_bad', 'That is not something Mirg can search for.')
+      }
+      // Its place is taken from here on, so an app cannot line up more while someone signs in or decides.
+      aiBusy++
+      return (preview ? Promise.resolve() : needSignIn('Sign in to Mirg to search the web in this app. It uses your Mirg tokens; the app never sees your email.'))
+        .then(function () {
+          return searchConsent(pick.tier)
+        })
+        .then(token)
+        .then(function (t) {
+          if (!t) throw error('sign_in', 'Sign in to Mirg first.')
+          aiDayCheck()
+          return fetch(API + '/search', {
+            method: 'POST',
+            headers: { authorization: 'Bearer ' + t, 'x-mirg-device': device(), 'x-mirg-client': phone ? 'ios-iphone' : 'web-other', 'content-type': 'application/json' },
+            body: body
+          })
+            .catch(function () {
+              throw error('offline', 'Mirg could not be reached. Check the connection.')
+            })
+            .then(function (r) {
+              return r.json().catch(function () {
+                return {}
+              }).then(function (d) {
+                var type = (d.error && d.error.type) || ''
+                // Also an answer that is no use was paid for, and one that broke off cost Mirg: both count for the day.
+                if (d.tokens || type === 'mirg_search_failed') aiDayNote(d.tokens || 0)
+                if (r.ok) return { answer: d.answer, sources: d.sources || [], searches: d.searches || 0, tokens: d.tokens || 0 }
+                var msg = (d.error && d.error.message) || 'The search did not work. Try again.'
+                throw SEARCH_ERRORS[type] ? error(SEARCH_ERRORS[type], msg) : aiRefused(r.status, msg)
+              })
+            })
+        })
+        .finally(function () {
+          aiBusy--
+        })
+    }
+
     function askAi(a) {
       var prompt = String(a.prompt || '')
       if (!prompt.trim() && !a.file) throw error('ai_empty', 'There is nothing to ask.')
@@ -652,13 +774,7 @@
       if (a.file && a.file.size > AI_MAX_FILE) throw error('ai_file', 'That file is too big to ask about (15 MB at most).')
       if (aiBusy >= 3) throw error('ai_busy', 'Wait for the last answers before asking more.')
       var pick = pickModel(a)
-      // Limits per app per day on this device, kept by Mirg's page (an app cannot change them), so an
-      // app cannot keep spending someone's tokens after they allowed it once: a number of requests,
-      // and an amount of Mirg tokens (a few requests on the most powerful models use it up).
-      var today = new Date().toISOString().slice(0, 10)
-      var used = readJson(aiDayKey, { day: today, n: 0, tokens: 0 })
-      if (used.day !== today) used = { day: today, n: 0, tokens: 0 }
-      if (!preview && (used.n >= AI_PER_APP_PER_DAY || (used.tokens || 0) >= AI_TOKENS_PER_APP_PER_DAY)) throw error('ai_daily_limit', 'This app has used as much AI as Mirg allows in a day. Try again tomorrow.')
+      aiDayCheck()
       var why = 'Sign in to Mirg to use this app\'s AI features. It uses your Mirg tokens; the app never sees your email.'
       return (preview ? Promise.resolve() : needSignIn(why))
         .then(function () {
@@ -673,14 +789,9 @@
           var req = requestFor(pick, a, prompt, got[1])
           aiBusy++
           var note = function (input, output) {
-            if (preview) return
             var price = AI_PRICES[pick.model] || [4, 20]
-            var count = readJson(aiDayKey, { day: today, n: 0, tokens: 0 })
-            if (count.day !== today) count = { day: today, n: 0, tokens: 0 }
-            count.n++
             // Mirg tokens: 125,000 to a dollar of AI cost.
-            count.tokens = (count.tokens || 0) + Math.ceil(((input * price[0] + output * price[1]) / 1e6) * 125000)
-            lsSet(aiDayKey, JSON.stringify(count))
+            aiDayNote(Math.ceil(((input * price[0] + output * price[1]) / 1e6) * 125000))
           }
           return fetch(API + req.path, {
             method: 'POST',
@@ -694,23 +805,7 @@
               return r.json().catch(function () {
                 return {}
               }).then(function (d) {
-                if (!r.ok) {
-                  var msg = (d.error && d.error.message) || 'The AI did not answer. Try again.'
-                  // The iPhone app: tokens come from Account in the app, and no message names plans or prices.
-                  if (phone) {
-                    if (r.status === 402 || /free plan|add credits|upgrade|pricing|\$/i.test(msg)) {
-                      ask('Out of Mirg tokens', 'You have used the Mirg tokens this needs. You can get more from Account in the Mirg app.', [{ label: 'OK', value: true, primary: true }], title)
-                      throw error('limit', 'You are out of Mirg tokens.')
-                    }
-                    if (r.status === 401) throw error('sign_in', 'Close this app and open it again to sign in.')
-                    throw error('ai_error', r.status === 403 ? 'This Mirg account cannot use AI right now. Write to support@mirg.ai.' : 'The AI did not answer. Try again.')
-                  }
-                  if (r.status === 402 || /free plan|add credits|upgrade/i.test(msg)) {
-                    ask('Out of Mirg tokens', 'You have used the Mirg tokens this needs. Add credits or upgrade at mirg.ai/pricing to keep using AI in apps.', [{ label: 'OK', value: true, primary: true }], title)
-                    throw error('limit', msg)
-                  }
-                  throw error('ai_error', msg)
-                }
+                if (!r.ok) throw aiRefused(r.status, (d.error && d.error.message) || 'The AI did not answer. Try again.')
                 var out = readAnswer(pick.provider, d)
                 note(out.input || 0, out.output || 0)
                 if (out.blocked) throw error('ai_blocked', 'The AI would not answer that.')
@@ -757,7 +852,7 @@
       })
     }
 
-    var ops = Object.assign({}, deviceOps, preview ? previewOps : liveOps, { 'ai.ask': askAi, open: openLink })
+    var ops = Object.assign({}, deviceOps, preview ? previewOps : liveOps, { 'ai.ask': askAi, 'ai.search': searchWeb, open: openLink })
     if (phone && !preview) {
       ;['shared.list', 'shared.add', 'shared.update', 'shared.remove'].forEach(function (op) {
         ops[op] = function () {

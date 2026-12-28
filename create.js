@@ -1805,7 +1805,8 @@ function autoFixSoon() {
   clearTimeout(autoFixTimer)
   // A moment for errors that come together to be sent together.
   autoFixTimer = setTimeout(() => {
-    if (running || !project || autoFixes >= 3 || $('input').value.trim() || freshRemix(project)) return
+    // An open question card waits for the user: a message sent on its own would answer it for them.
+    if (running || !project || autoFixes >= 3 || $('input').value.trim() || freshRemix(project) || cardOpen()) return
     const fresh = logs.filter((l) => l.level === 'error' && !autoFixed.has(errorKey(l.text)))
     if (!fresh.length) return
     autoFixes++
@@ -2449,8 +2450,74 @@ const TOOLS = [
     name: 'copy_file',
     description: 'Copy a file in the project to a new path: a text file, picture, sound or model. Use it to bring a file the user attached (in .mirg/attachments/) into the game, such as into assets/.',
     input_schema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] }
+  },
+  // Questions with choices to click (docs/questions.md). Kept in step with src/main/agent/tools.ts and iphone/MirgGames/BuilderAgent.swift.
+  {
+    name: 'ask_user',
+    description:
+      'Ask the user to choose, when a decision is really theirs and changes what you make. They get the choices to click, and always a field to write their own answer, so never add an "Other" choice. This ends your turn: call it last, after everything you can do without the answer, and write nothing after it. Their answer comes as their next message.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        questions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 3,
+          items: {
+            type: 'object',
+            properties: {
+              question: { type: 'string', description: 'The question, short and in plain words.' },
+              options: {
+                type: 'array',
+                minItems: 2,
+                maxItems: 4,
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string', description: 'The choice in a few words.' },
+                    description: { type: 'string', description: 'One short sentence on what it means for them.' }
+                  },
+                  required: ['label']
+                }
+              },
+              recommended: { type: 'integer', minimum: 1, maximum: 4, description: 'The number of the choice you would take, counted from 1. Leave it out when nothing speaks for one.' },
+              several: { type: 'boolean', description: 'True when more than one may be chosen.' }
+            },
+            required: ['question', 'options']
+          }
+        }
+      },
+      required: ['questions']
+    }
   }
 ]
+
+const ASKED = "The question is on the user's screen. Their answer comes as their next message."
+
+/** What the agent wants to ask, as the card shows it: the recommended choice first, at most 3 questions of 4 choices. */
+function readQuestions(input) {
+  const words = (v, max) => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim().slice(0, max)
+  const questions = []
+  for (const q of (Array.isArray(input && input.questions) ? input.questions : []).slice(0, 3)) {
+    const question = words(q && q.question, 300)
+    const options = []
+    const given = q && Array.isArray(q.options) ? q.options : []
+    given.forEach((o, i) => {
+      const said = words(typeof o === 'string' ? o : o && o.label, 80)
+      const label = said.replace(/\s*\(recommended\)$/i, '')
+      // The card has its own field for another answer.
+      if (!label || /^(other|something else)[.…]*$/i.test(label) || options.some((x) => x.label.toLowerCase() === label.toLowerCase())) return
+      options.push({ label, description: words(o && o.description, 240), recommended: q.recommended === i + 1 || (q.recommended === undefined && label !== said) })
+    })
+    if (!question || options.length < 2) throw new Error('Each question needs its text and 2 to 4 different choices.')
+    const best = options.findIndex((o) => o.recommended)
+    if (best > 0) options.unshift(...options.splice(best, 1))
+    options.forEach((o, i) => (o.recommended = i === 0 && best >= 0))
+    questions.push({ question, options: options.slice(0, 4), several: q.several === true })
+  }
+  if (!questions.length) throw new Error('Give at least one question with 2 to 4 choices.')
+  return questions
+}
 
 function checkPath(p) {
   const path = String(p || '')
@@ -2850,6 +2917,7 @@ function toolLabel(name) {
       make_picture: 'Making a picture',
       make_sound: 'Making a sound',
       copy_file: 'Copying a file',
+      ask_user: 'Asking you',
       library_search: 'Searching the Mirg Library',
       library_add: 'Adding from the Mirg Library',
       make_3d_model: 'Making a 3D model'
@@ -3131,6 +3199,10 @@ const LIBRARY_ART =
   'Use make_picture, make_3d_model and make_sound only for what the library does not have (a particular character, a logo, a stylised look). ' +
   'Give every realistic 3D scene an HDRI environment (scene.environment) with ACESFilmic tone mapping and MeshStandardMaterial; on computers add polish with the pmndrs "postprocessing" package or three/addons effects (bloom, SMAA, ambient occlusion), but on phones skip those three (choose once at start by device: matchMedia(\'(pointer: coarse)\') means a phone or tablet). '
   + "Keep 3D smooth on phones, school laptops and Windows PCs: about 8 real lights at most (fake the rest with glowing materials and sprites); on phones one shadow-casting light with a 1024 shadow map and PCFShadowMap, not PCFSoftShadowMap; never switch a light's visible or castShadow during play (each change rebuilds every shader and freezes the game; set its intensity to 0 instead); no transmission materials; at most one extra full render of the scene, such as a single reflection at reduced size; give each animated character one shared skeleton, keep animated characters to a few dozen and animate far ones less often; take hidden or far-away groups out of the scene rather than only hiding them; instance or merge repeated static meshes; and call renderer.compile once after loading, with everything that will appear. "
+// When and how to ask. Kept in step with ASK_GUIDE in src/main/agent/prompt.ts and iphone/MirgGames/BuilderAgent.swift.
+const ASK_GUIDE =
+  'Whenever you ask something that has a few likely answers, use ask_user: the user gets choices to click and a field for an answer of their own. Never write the choices in the chat with "reply with…". Do not ask at the start of every build, and never two rounds of questions in a row. Recommend the choice that works best for what they are making, not the cheapest, and when a choice costs Mirg tokens, say how many in its description.'
+
 const GAME_ART =
   LIBRARY_ART +
   'Draw simple things in code (canvas shapes, SVG, 3D geometry and materials, particles). For art that matters to how the game looks (characters, enemies, items, backgrounds, tiles, a title screen), make_picture makes a real picture for about 3K of the user\'s tokens, at most ' + PICTURES_PER_MESSAGE + ' per message: give every picture in a game the same style words, use transparent_background for anything drawn over the scene, and set max_size to about the size it is shown at. ' +
@@ -3145,7 +3217,7 @@ const APP_ART =
 const SYSTEM = `You are the game-building agent in Mirg on the web: the user describes a game in this chat and you build it as a web game that runs in the Game tab next to the chat, in their browser. The user sees this chat, a Game tab where the game runs, and a Code tab with the files. You work with tools: you write the files, run the game, look at it, read its state and play it.
 
 # Who you are working with
-Often a beginner, often young, sometimes on a school Chromebook. Talk about the game in plain, friendly language, keep replies short, and never paste code into the chat: put it in files. Make the change rather than asking permission. Ask a question only when a decision is really theirs (the feel or theme of the game) and you cannot reasonably choose. Keep content suitable for all ages.
+Often a beginner, often young, sometimes on a school Chromebook. Talk about the game in plain, friendly language, keep replies short, and never paste code into the chat: put it in files. Make the change rather than asking permission. Ask a question only when a decision is really theirs (the feel or theme of the game) and you cannot reasonably choose. ${ASK_GUIDE} Keep content suitable for all ages.
 
 # What you can build here
 Web games only: index.html at the top of the project plus ES modules, with no build step and no npm. Load libraries from a CDN through an import map (Three.js for 3D, Phaser for 2D arcade games, or plain Canvas 2D for simple ones). ${GAME_ART} Make it look deliberate: a consistent palette, readable shapes, some juice like easing and screen shake. Keep level data in JS modules or small JSON files.
@@ -3194,7 +3266,7 @@ The Share button at the top gives the user a link anyone can play on a computer 
 const APP_SYSTEM = `You are the app-building agent in Mirg on the web: the user describes an app, something useful for everyday life such as a voice recorder, a habit tracker, a sign-up sheet, a flashcard maker, a budget or a chore chart, and you build it as a web app that runs in the App tab next to the chat, in their browser. The user sees this chat, an App tab where the app runs, and a Code tab with the files. You work with tools: you write the files, run the app, look at it and use it.
 
 # Who you are working with
-Anyone: parents, teachers, small businesses, students, often not programmers. Talk about the app in plain, friendly language, keep replies short, and never paste code into the chat: put it in files. Make the change rather than asking permission. Ask a question only when a decision is really theirs and you cannot reasonably choose. Keep content suitable for all ages.
+Anyone: parents, teachers, small businesses, students, often not programmers. Talk about the app in plain, friendly language, keep replies short, and never paste code into the chat: put it in files. Make the change rather than asking permission. Ask a question only when a decision is really theirs and you cannot reasonably choose. ${ASK_GUIDE} Keep content suitable for all ages.
 
 # What you can build here
 Web apps only: index.html at the top of the project plus ES modules and CSS, with no build step and no npm. Prefer plain HTML, CSS and JavaScript; load a library from a CDN through an import map only when it clearly helps (a chart library, a PDF maker). ${APP_ART}
@@ -4055,6 +4127,7 @@ function recapOf(c) {
   for (const item of c.items) {
     if (item.kind === 'user') lines.push('User: ' + item.text.slice(0, 600))
     else if (item.kind === 'agent') lines.push('You: ' + item.text.slice(0, 600))
+    else if (item.kind === 'ask') lines.push('You asked: ' + item.questions.map((q) => q.question + ' (' + q.options.map((o) => o.label).join(', ') + ')').join(' '))
   }
   let body = lines.join('\n\n')
   if (body.length > 8000) body = '…' + body.slice(-8000)
@@ -4067,7 +4140,8 @@ function recapOf(c) {
   )
 }
 
-async function agent(text, files) {
+/** `sent`, for an answer from the card: what the AI reads, while the chat shows `text`. */
+async function agent(text, files, sent) {
   if (running || !project) return
   files = files || []
   const c = chat()
@@ -4120,15 +4194,23 @@ async function agent(text, files) {
       before: JSON.parse(JSON.stringify(project.files)),
       mark: c.messages.length,
       tokens: 0,
-      ms: 0
+      ms: 0,
+      ...(sent ? { answer: true } : {})
     })
+    // Answered, by the card or in words of their own: the card before it is closed.
+    for (const i of c.items) if (i.kind === 'ask') refresh(i)
     if (!c.title || c.title === 'New chat') {
       c.title = text.replace(/\s+/g, ' ').slice(0, 60) || 'Chat'
       renderChatName()
     }
-    const at = adapter.addUser(c.messages, recap + text + note + attachmentNote(kept) + testingNote() + deviceNote(), files)
+    const last = c.messages[c.messages.length - 1]
+    const joined = !last || last.role !== 'user' ? 0 : typeof last.content === 'string' ? 1 : (last.content || last.parts || []).length
+    const size = c.messages.length
+    const at = adapter.addUser(c.messages, recap + (sent || text) + note + attachmentNote(kept) + testingNote() + deviceNote(), files)
     // Restore cuts the history back to just before this message.
     userItem.mark = Math.min(userItem.mark, at)
+    // When it joined the message before it (the answers to the agent's tools), Restore keeps that part.
+    if (at < size && joined) userItem.keep = joined
     save()
     // Replies cut off for length in a row; after one, the rest of this turn thinks at low effort.
     let cuts = 0
@@ -4216,8 +4298,28 @@ async function agent(text, files) {
       // The model's tool calls are now in the history; they need answers before anything else is sent.
       pendingMark = before
       const results = []
-      for (const call of result.calls) {
+      // A question ends the turn, so whatever else was called in the same reply is done first.
+      let asked = false
+      for (const call of result.calls.filter((k) => k.name !== 'ask_user').concat(result.calls.filter((k) => k.name === 'ask_user'))) {
         if (controller.signal.aborted) break
+        if (call.name === 'ask_user') {
+          const step = toolItems.get(call.id)
+          if (step) {
+            toolItems.delete(call.id)
+            removeItem(step)
+          }
+          try {
+            if (asked) throw new Error('One question card at a time: put up to 3 questions in one ask_user.')
+            const questions = readQuestions(call.input)
+            // `text` is what a recap says of it.
+            addItem({ kind: 'ask', questions, text: questions.map((q) => q.question).join(' ') })
+            asked = true
+            results.push({ call, content: ASKED, isError: false })
+          } catch (e) {
+            results.push({ call, content: e.message, isError: true })
+          }
+          continue
+        }
         const item = toolItems.get(call.id) || addItem({ kind: 'tool', title: toolLabel(call.name) + '…', running: true, t0: Date.now() })
         const t0 = Date.now()
         let out
@@ -4246,10 +4348,12 @@ async function agent(text, files) {
       }
       // Every tool call needs an answer, even when the user pressed Stop part way through.
       for (const call of result.calls) if (!results.some((r) => r.call === call)) results.push({ call, content: 'Stopped by the user.', isError: true })
+      // In the order they were called, whatever order they ran in.
+      results.sort((a, b) => result.calls.indexOf(a.call) - result.calls.indexOf(b.call))
       adapter.addResults(c.messages, results)
       pendingMark = null
       save()
-      if (controller.signal.aborted) break
+      if (asked || controller.signal.aborted) break
       if (round === MAX_ROUNDS - 1) addItem({ kind: 'notice', text: 'Paused after many steps. Send "continue" to keep going.' })
     }
   } catch (e) {
@@ -4315,7 +4419,7 @@ function nextQueued() {
   if (running || queuePaused || !queue.length) return
   const next = queue.shift()
   renderQueue()
-  agent(next.text, next.files)
+  agent(next.text, next.files, next.sent)
 }
 
 let ticker = null
@@ -4606,6 +4710,8 @@ function draw(item) {
       }
     } else row.textContent = item.answer === true ? (item.alwaysSet ? 'You said yes, and to always allow it. Change that in Settings.' : 'You said yes.') : item.answer === false ? 'You said no.' : 'Not answered.'
     el.appendChild(row)
+  } else if (item.kind === 'ask') {
+    el = askCard(item)
   } else if (item.kind === 'error') {
     el = document.createElement('div')
     el.className = 'msg error'
@@ -4626,6 +4732,136 @@ function draw(item) {
     el.textContent = item.text
   }
   drawn.set(item, el)
+  return el
+}
+
+/** The user's message that answered this question, if one has: any message after it closes the card. */
+function answerTo(item) {
+  const items = chat().items
+  return items.slice(items.indexOf(item) + 1).find((i) => i.kind === 'user')
+}
+
+/** Whether a question card is waiting for the user's answer. */
+const cardOpen = () => chat().items.some((i) => i.kind === 'ask' && !answerTo(i))
+
+/** The agent's questions with choices to click, and a field for an answer of one's own. `item.picks` keeps what is chosen. */
+function askCard(item) {
+  const el = document.createElement('form')
+  el.className = 'msg ask-card'
+  el.setAttribute('aria-label', 'Mirg is asking')
+  const picks = (item.picks = item.picks || item.questions.map(() => ({ on: [], other: false, own: '' })))
+  const said = (i) => item.questions[i].options.filter((o, n) => picks[i].on.includes(n)).map((o) => o.label).concat(picks[i].other && picks[i].own.trim() ? [picks[i].own.trim()] : []).join(', ')
+  const reply = answerTo(item)
+  if (reply) {
+    el.classList.add('done')
+    item.questions.forEach((q, i) => {
+      const line = document.createElement('p')
+      line.textContent = q.question
+      const b = document.createElement('b')
+      b.textContent = reply.answer ? said(i) : 'You answered in your own words.'
+      line.appendChild(b)
+      el.appendChild(line)
+    })
+    return el
+  }
+  const send = document.createElement('button')
+  send.className = 'btn primary'
+  send.textContent = 'Send'
+  const ready = () => picks.every((p, i) => (p.other ? p.own.trim() : true) && said(i))
+  const show = () => (send.disabled = !ready())
+  const name = 'ask-' + Math.random().toString(36).slice(2)
+  item.questions.forEach((q, i) => {
+    const pick = picks[i]
+    const set = document.createElement('fieldset')
+    const legend = document.createElement('legend')
+    legend.textContent = q.question
+    set.appendChild(legend)
+    const row = (label, description, best, checked, change) => {
+      const box = document.createElement('label')
+      box.className = 'ask-choice'
+      const input = document.createElement('input')
+      input.type = q.several ? 'checkbox' : 'radio'
+      input.name = name + i
+      input.checked = checked
+      input.onchange = () => {
+        change(input.checked)
+        show()
+      }
+      const text = document.createElement('span')
+      const b = document.createElement('b')
+      b.textContent = label
+      text.appendChild(b)
+      if (best) {
+        const tag = document.createElement('em')
+        tag.textContent = 'Recommended'
+        text.append(' ', tag)
+      }
+      if (description) {
+        const small = document.createElement('small')
+        small.textContent = description
+        text.appendChild(small)
+      }
+      box.append(input, text)
+      set.appendChild(box)
+      return { box, input, text }
+    }
+    q.options.forEach((o, n) =>
+      row(o.label, o.description, o.recommended, pick.on.includes(n), (on) => {
+        if (q.several) pick.on = pick.on.filter((x) => x !== n).concat(on ? [n] : []).sort()
+        else Object.assign(pick, { on: [n], other: false })
+      })
+    )
+    const other = row('Something else', '', false, pick.other, (on) => {
+      pick.other = on
+      if (on && !q.several) pick.on = []
+      if (on) own.focus()
+    })
+    const own = document.createElement('input')
+    own.type = 'text'
+    own.className = 'ask-own'
+    own.maxLength = 1000
+    own.placeholder = 'Type your own answer'
+    own.setAttribute('aria-label', 'Your own answer to: ' + q.question)
+    own.value = pick.own
+    own.oninput = () => {
+      pick.own = own.value
+      if (own.value.trim() && !other.input.checked) {
+        other.input.checked = true
+        pick.other = true
+        if (!q.several) pick.on = []
+      }
+      show()
+    }
+    other.text.appendChild(own)
+    // 1 to 5 pick a choice, as well as the arrow keys and Space.
+    set.onkeydown = (e) => {
+      if (e.target === own || e.metaKey || e.ctrlKey || e.altKey || !/^[1-5]$/.test(e.key)) return
+      const input = set.querySelectorAll('.ask-choice > input')[e.key - 1]
+      if (!input) return
+      e.preventDefault()
+      input.click()
+      if (input !== other.input) input.focus()
+    }
+    el.appendChild(set)
+  })
+  el.onkeydown = (e) => {
+    if (e.key !== 'Enter' || e.isComposing || e.target === send) return
+    e.preventDefault()
+    if (ready()) el.requestSubmit()
+  }
+  let going = false
+  el.onsubmit = async (e) => {
+    e.preventDefault()
+    if (going || !ready() || answerTo(item) || queue.some((q) => q.sent)) return
+    going = true
+    const one = item.questions.length === 1
+    const text = item.questions.map((q, i) => (one ? '' : q.question + ' ') + said(i)).join('\n')
+    const sent = 'My answer' + (one ? '' : 's') + ' to your question' + (one ? '' : 's') + ':\n' + item.questions.map((q, i) => '- ' + q.question + ' ' + said(i)).join('\n')
+    await sendMessage(text, [], sent)
+    going = false
+  }
+  el.appendChild(send)
+  show()
   return el
 }
 
@@ -5295,10 +5531,13 @@ function restore(item) {
   if (at < 0 || !item.before || item.mark === undefined) return
   lastRestore = { chatId: c.id, files: project.files, messages: c.messages, items: c.items, contextTokens: c.contextTokens }
   project.files = JSON.parse(JSON.stringify(item.before))
+  const joined = item.keep && c.messages[item.mark]
   c.messages = c.messages.slice(0, item.mark)
+  if (joined) c.messages.push(joined.parts ? { ...joined, parts: joined.parts.slice(0, item.keep) } : { ...joined, content: joined.content.slice(0, item.keep) })
   c.items = c.items.slice(0, at)
   c.contextTokens = 0
-  $('input').value = item.text
+  // An answer from the card is given on the card, which is open again.
+  $('input').value = item.answer ? '' : item.text
   save()
   renderChat()
   renderFiles()
@@ -6756,10 +6995,15 @@ $('more-ideas').onclick = showIdeas
 
 $('errors').onclick = () => fixErrors(false)
 
-$('composer').onsubmit = async (e) => {
+$('composer').onsubmit = (e) => {
   e.preventDefault()
-  let text = $('input').value.trim()
+  const text = $('input').value.trim()
   if ((!text && !pendingFiles.length) || !project) return
+  return sendMessage(text)
+}
+
+/** Sends a message, or queues it while the agent works. From the box below the chat (with its files), or an answer from a question card (`sent`: what the agent reads). */
+async function sendMessage(text, files, sent) {
   if (!session()) {
     try {
       await signIn()
@@ -6770,19 +7014,23 @@ $('composer').onsubmit = async (e) => {
   if (walled() && !(await paywall())) return
   const c = chat()
   if (c.pendingNote && c.pendingNote.length) {
-    text += '\n\n[The user edited ' + [...new Set(c.pendingNote)].join(', ') + ' by hand since your last turn. Read it before changing it.]'
+    const note = '\n\n[The user edited ' + [...new Set(c.pendingNote)].join(', ') + ' by hand since your last turn. Read it before changing it.]'
+    if (sent) sent += note
+    else text += note
     c.pendingNote = []
   }
-  const files = pendingFiles
-  pendingFiles = []
-  renderPending()
-  $('input').value = ''
+  if (!files) {
+    files = pendingFiles
+    pendingFiles = []
+    renderPending()
+    $('input').value = ''
+  }
   if (running) {
-    queue.push({ text, files })
+    queue.push({ text, files, sent })
     renderQueue()
     return
   }
-  agent(text || (files.some((f) => f.kind === 'image') ? 'Here is a picture.' : 'Here is a file.'), files)
+  agent(text || (files.some((f) => f.kind === 'image') ? 'Here is a picture.' : 'Here is a file.'), files, sent)
 }
 $('input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {

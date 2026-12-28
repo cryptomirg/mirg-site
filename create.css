@@ -2003,6 +2003,101 @@ select:not([multiple]) {
   flex-wrap: wrap;
 }
 
+/* The agent's questions with choices to click (docs/questions.md). */
+.msg.ask-card {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.ask-card fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ask-card legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-weight: 600;
+}
+.ask-choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.ask-choice:hover,
+.ask-choice:has(> input:checked) {
+  border-color: var(--accent);
+}
+.ask-choice:has(> input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ask-choice > input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 4px 0 0;
+  accent-color: var(--accent);
+}
+.ask-choice > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ask-choice em {
+  margin-left: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  color: var(--ok);
+  font-size: 12px;
+  font-style: normal;
+  white-space: nowrap;
+}
+.ask-choice small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ask-own {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+.ask-card > .btn {
+  justify-self: end;
+}
+.ask-card.done {
+  gap: 8px;
+}
+.ask-card.done p {
+  margin: 0;
+  color: var(--muted);
+}
+.ask-card.done b {
+  display: block;
+  color: var(--text);
+}
+
 /* The plan-usage heads-up above the chat, at 25, 50, 75 and 90%. */
 .usage-warn {
   display: flex;

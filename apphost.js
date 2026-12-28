@@ -652,9 +652,10 @@
       var used = readJson(aiDayKey, null)
       return used && used.day === today ? used : { day: today, n: 0, tokens: 0 }
     }
-    function aiDayCheck() {
+    /** `running`: requests on their way besides this one, which count once they are answered. */
+    function aiDayCheck(running) {
       var used = aiDay()
-      if (!preview && (used.n >= AI_PER_APP_PER_DAY || (used.tokens || 0) >= AI_TOKENS_PER_APP_PER_DAY)) throw error('ai_daily_limit', 'This app has used as much AI as Mirg allows in a day. Try again tomorrow.')
+      if (!preview && (used.n + running >= AI_PER_APP_PER_DAY || (used.tokens || 0) >= AI_TOKENS_PER_APP_PER_DAY)) throw error('ai_daily_limit', 'This app has used as much AI as Mirg allows in a day. Try again tomorrow.')
     }
     function aiDayNote(tokens) {
       if (preview) return
@@ -719,7 +720,7 @@
       if (!question.trim()) throw error('ai_empty', 'There is nothing to search for.')
       if (aiBusy >= 3) throw error('ai_busy', 'Wait for the last answers before asking more.')
       var pick = pickModel({ model: a.model })
-      aiDayCheck()
+      aiDayCheck(aiBusy)
       var zone = ''
       try {
         zone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -739,7 +740,7 @@
         .then(token)
         .then(function (t) {
           if (!t) throw error('sign_in', 'Sign in to Mirg first.')
-          aiDayCheck()
+          aiDayCheck(aiBusy - 1)
           return fetch(API + '/search', {
             method: 'POST',
             headers: { authorization: 'Bearer ' + t, 'x-mirg-device': device(), 'x-mirg-client': phone ? 'ios-iphone' : 'web-other', 'content-type': 'application/json' },
@@ -774,8 +775,10 @@
       if (a.file && a.file.size > AI_MAX_FILE) throw error('ai_file', 'That file is too big to ask about (15 MB at most).')
       if (aiBusy >= 3) throw error('ai_busy', 'Wait for the last answers before asking more.')
       var pick = pickModel(a)
-      aiDayCheck()
+      aiDayCheck(aiBusy)
       var why = 'Sign in to Mirg to use this app\'s AI features. It uses your Mirg tokens; the app never sees your email.'
+      // Its place is taken from here on, as in searchWeb.
+      aiBusy++
       return (preview ? Promise.resolve() : needSignIn(why))
         .then(function () {
           return aiConsent(pick.tier)
@@ -787,7 +790,7 @@
           var t = got[0]
           if (!t) throw error('sign_in', 'Sign in to Mirg first.')
           var req = requestFor(pick, a, prompt, got[1])
-          aiBusy++
+          aiDayCheck(aiBusy - 1)
           var note = function (input, output) {
             var price = AI_PRICES[pick.model] || [4, 20]
             // Mirg tokens: 125,000 to a dollar of AI cost.
@@ -805,7 +808,10 @@
               return r.json().catch(function () {
                 return {}
               }).then(function (d) {
-                if (!r.ok) throw aiRefused(r.status, (d.error && d.error.message) || 'The AI did not answer. Try again.')
+                var msg = (d.error && d.error.message) || 'The AI did not answer. Try again.'
+                // Something else is running on the person's account, or very many are using Mirg: it may ask again in a moment.
+                if (d.error && d.error.type === 'mirg_busy') throw error('ai_busy', msg)
+                if (!r.ok) throw aiRefused(r.status, msg)
                 var out = readAnswer(pick.provider, d)
                 note(out.input || 0, out.output || 0)
                 if (out.blocked) throw error('ai_blocked', 'The AI would not answer that.')
@@ -819,9 +825,9 @@
                 return out.text
               })
             })
-            .finally(function () {
-              aiBusy--
-            })
+        })
+        .finally(function () {
+          aiBusy--
         })
     }
 

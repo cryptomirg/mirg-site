@@ -3739,6 +3739,34 @@ function stepProblem(name, raw) {
   return missing.length ? 'Not run: ' + missing.join(' and ') + (missing.length > 1 ? ' are' : ' is') + ' missing. Nothing was changed. Send the step again, whole.' : ''
 }
 
+/**
+ * Claude re-reads a chat at a twentieth of the price, but only while nothing before the new part changes,
+ * and the thinking level at the top of a request counts as the start of the chat: another one there has
+ * nearly all of it charged in full again. So the level a chat began with stays at the top (chat.level), and
+ * a change goes in the messages, as { role: 'system', content: [], output_config: { effort } }. The same as
+ * in the app (src/main/agent/anthropic.ts).
+ */
+const LEVEL_IN_CHAT = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-1']
+const LEVEL_BETA = 'mid-conversation-output-config-2026-07-01'
+const isLevel = (m) => m.role === 'system'
+
+/** Has the next reply think at this level. Returns the level to send at the top of the request. */
+function setLevel(c, model, effort) {
+  if (!LEVEL_IN_CHAT.includes(model)) return effort
+  // Nothing answered yet: there is no discount to lose.
+  if (!c.messages.some((m) => m.role === 'assistant')) {
+    c.level = effort
+    return effort
+  }
+  // A chat from before levels were kept was sent with the one in Settings.
+  if (!c.level) c.level = settings.effort
+  // Set again before anything was said: the last one counts.
+  if (isLevel(c.messages[c.messages.length - 1])) c.messages.pop()
+  const last = c.messages.filter(isLevel).pop()
+  if ((last ? last.output_config.effort : c.level) !== effort) c.messages.push({ role: 'system', content: [], output_config: { effort } })
+  return c.level
+}
+
 const ADAPTERS = {
   anthropic: {
     mend(messages) {
@@ -3784,13 +3812,16 @@ const ADAPTERS = {
       })
     },
     async turn(model, messages, signal, ui, opts) {
+      // A model that does not take levels inside the chat gets the last one at the top instead.
+      const inChat = LEVEL_IN_CHAT.includes(model) && !opts.levelOnTop
+      const levels = messages.filter(isLevel)
       const body = {
         model,
         max_tokens: 12000,
         stream: true,
         system: [{ type: 'text', text: systemFor(project), cache_control: { type: 'ephemeral' } }],
         tools: TOOLS.map((t) => Object.assign({ eager_input_streaming: true }, t)),
-        messages: withCache(messages)
+        messages: withCache(inChat ? messages : messages.filter((m) => !isLevel(m)))
       }
       if (hasEffort(model)) {
         body.thinking = { type: 'adaptive', display: 'summarized' }
@@ -3800,10 +3831,12 @@ const ADAPTERS = {
       // As in the app: if a safety check declines a request, the API retries it on its recommended model.
       const fallback = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-fable-5-1'].includes(model)
       if (fallback) body.fallbacks = 'default'
+      const betas = (fallback ? ['server-side-fallback-2026-07-01'] : []).concat(inChat && levels.length ? [LEVEL_BETA] : [])
       let response
       try {
-        response = await postModel('anthropic/v1/messages?beta=true', body, signal, fallback ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : null)
+        response = await postModel('anthropic/v1/messages?beta=true', body, signal, betas.length ? { 'anthropic-beta': betas.join(',') } : null)
       } catch (e) {
+        if (e.status === 400 && inChat && levels.length && /output_config|effort|role/i.test(e.message)) return this.turn(model, messages, signal, ui, Object.assign({}, opts, { levelOnTop: true, effort: levels.pop().output_config.effort }))
         if (e.status === 400 && /bound to a different conversation/i.test(e.message) && dropThinking(messages)) return this.turn(model, messages, signal, ui, opts)
         throw e
       }
@@ -4101,11 +4134,14 @@ const ADAPTERS = {
 /** Copies messages and marks the last block, so the conversation so far is re-read from cache. */
 function withCache(messages) {
   const out = messages.slice()
-  const last = out[out.length - 1]
+  // A thinking level has nothing in it to mark.
+  let at = out.length - 1
+  while (at >= 0 && isLevel(out[at])) at--
+  const last = out[at]
   if (!last) return out
   const content = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content.map((b) => Object.assign({}, b))
   content[content.length - 1] = Object.assign({}, content[content.length - 1], { cache_control: { type: 'ephemeral' } })
-  out[out.length - 1] = { role: last.role, content }
+  out[at] = { role: last.role, content }
   return out
 }
 
@@ -4120,7 +4156,9 @@ async function compact(c, signal) {
   adapter.addUser(messages, SUMMARY_REQUEST, [])
   let summary = ''
   try {
-    summary = ((await adapter.turn(currentModel(), messages, signal, quietUi, { noTools: true, dryRun: true })).text || '').trim()
+    // At the level of the step before it: another one has the whole chat charged in full (see setLevel).
+    const effort = (LEVEL_IN_CHAT.includes(currentModel()) && c.level) || c.effort || settings.effort
+    summary = ((await adapter.turn(currentModel(), messages, signal, quietUi, { noTools: true, dryRun: true, effort })).text || '').trim()
   } catch (e) {
     if (e.name === 'AbortError' || signal.aborted) throw e
     // The person's message is not in the chat yet: carry on without a summary, so it is never lost.
@@ -4269,7 +4307,8 @@ async function agent(text, files, sent) {
       const before = c.messages.length
       let result
       try {
-        result = await adapter.turn(model, c.messages, controller.signal, ui, squeezed ? { effort: 'low' } : {})
+        c.effort = squeezed ? 'low' : settings.effort
+        result = await adapter.turn(model, c.messages, controller.signal, ui, { effort: provider === 'anthropic' ? setLevel(c, model, c.effort) : c.effort })
       } finally {
         working.remove()
       }
